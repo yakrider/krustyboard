@@ -277,7 +277,7 @@ impl KrustyState {
     pub fn clear_cur_sticky_fsc (&'static self) {
         let sfsc = self.sticky_first_stroke.get();
         if !sfsc.is_empty() {
-            //println! ("clearing sticky fsc: {:?}", sfsc);
+            //tracing::debug! ("clearing sticky fsc: {:?}", sfsc);
             self.sticky_first_stroke.clear();
 
             if self.latching_first_stroke.is_empty() {
@@ -291,7 +291,7 @@ impl KrustyState {
     /// this is called upon combo-af of explicit latch-clearing combo, but users could manually call this for complex scenarios <br>
     /// (note that user-registered fsc-clearing AFs are bound separately to clearing event for this fsc)
     pub fn clear_cur_latching_fsc (&'static self) {
-        //println! ("clearing latching fsc: {:?}", last_lfsc);
+        //tracing::debug! ("clearing latching fsc: {:?}", last_lfsc);
         let last_lfsc = self.latching_first_stroke.get();
         if last_lfsc.is_empty() {
             blip_cursor(2);
@@ -313,7 +313,7 @@ impl KrustyState {
         // .. however, we no longer gate them by checking mk-down before activation to accommodate complex user-drive use-cases
         let last_sfsc = self.sticky_first_stroke.get();
         if fsc != last_sfsc {
-            //println! ("activating sticky fsc: {:?}", fsc);
+            //tracing::debug! ("activating sticky fsc: {:?}", fsc);
             self.sticky_first_stroke.store(fsc);
             Cursors::instance().apply_sfsc();
             if !last_sfsc.is_empty() {
@@ -324,7 +324,7 @@ impl KrustyState {
     }
     /// this action is typically auto registered for combos that trigger latching fscs
     pub fn activate_latching_fsc (&'static self, fsc:ComboHash) {
-        //println! ("activating latching fsc: {:?}", fsc);
+        //tracing::debug! ("activating latching fsc: {:?}", fsc);
         let last_lfsc = self.latching_first_stroke.get();
         if !last_lfsc.is_empty() {
             Self::inject_event_latching_fsc_cleared (last_lfsc)
@@ -341,13 +341,13 @@ impl KrustyState {
 
 
     pub fn inject_event_sticky_fsc_cleared (fsc:ComboHash) {
-        //println! ("injecting sticky fsc cleared action for : {:?}", fsc);
+        //tracing::debug! ("injecting sticky fsc cleared action for : {:?}", fsc);
         InputProcessor::instance() .inject_fsc_event ( fsc,  FscEvent_T::Fsc_Sticky_Cleared )
         // ^^ this will immediately call input-processor with this event .. which will lookup bindings for it ..
         // .. and if it has queued cb type bindings (as intended), those cbs will get sent to af-queue for in-order processing
     }
     pub fn inject_event_latching_fsc_cleared (fsc:ComboHash) {
-        //println! ("injecting latching fsc cleared action for : {:?}", fsc);
+        //tracing::debug! ("injecting latching fsc cleared action for : {:?}", fsc);
         InputProcessor::instance() .inject_fsc_event ( fsc, FscEvent_T::Fsc_Latching_Cleared )
     }
 
@@ -364,7 +364,8 @@ impl KrustyState {
 
     /// Goes through all keys and mouse-btns doing press/rel, and clears out all internal states
     pub fn unstick_all (&'static self) {
-        println! ("WARNING: Attempting to UNSTICK_ALL !!");
+        // this is the primary manual escape hatch, so lets capture what was actually stuck before we wipe it
+        tracing::warn! ("[UNSTICK_ALL] triggered .. state capture : {}", self.state_snapshot());
 
         self.mode_states.clear_flags();
         self.mod_keys.unstick_all();
@@ -406,7 +407,44 @@ impl KrustyState {
 
     }
 
+
+
+    /// Builds a compact one-line snapshot of all our tracked key/btn/fsc state (for anomaly diagnostics etc)
+    pub fn state_snapshot (&'static self) -> String {
+        fn b (b:bool) -> char { if b { '¹' } else { '.' } }
+        fn f (f:&Flag) -> char { b(f.is_set()) }
+        fn k (k:Key) -> char { b(key_is_down_async(k)) }
+
+        let mks = self.mod_keys.ordered_unif_modkeys() .iter() .map (|m| format! (
+            "{:?}[d{}a{}m{}c{}db{}ph{}]", m.mk,
+            f(&m.down), f(&m.active), f(&m.mngd_active), f(&m.consumed), f(&m.dbl_tap), k(m.mk.key())
+        ) ) .collect::<Vec<_>>() .join (" ");
+
+        let mss = self.mode_states.ordered_mode_states() .iter() .map (|ms| format! (
+            "{:?}[d{}c{}db{}]", ms.ms_t, f(&ms.down), f(&ms.consumed), f(&ms.dbl_tap)
+        ) ) .collect::<Vec<_>>() .join (" ");
+
+        let mbs = [ &self.mouse.lbtn, &self.mouse.rbtn, &self.mouse.mbtn, &self.mouse.x1btn, &self.mouse.x2btn ]
+            .iter() .map (|bs| format! (
+                "{:?}[d{}a{}p{}c{}db{}]", bs.btn, f(&bs.down), f(&bs.active), f(&bs.pending), f(&bs.consumed), f(&bs.dbl_tap)
+            ) ) .collect::<Vec<_>>() .join (" ");
+
+        let fgnd = WinEventsListener::instance() .fgnd_info .read() .map (|f| f.exe.clone()) .unwrap_or_default();
+
+        // note that 'o' is the OS async state, which for the keys we suppress at the hook (caps/ralt) is not meaningful
+        let lgnd = "(dn,actv,mngd,cnsmd,dbl,phys,pend)";
+        format! (
+            "{lgnd} caps[d{}db{}ph{}] | {} | modes: {} | mouse: {} | sfsc:{:?} lfsc:{:?} | rbtn-scroll:{} | fgnd:{}",
+            f(&self.mod_keys.caps.down), f(&self.mod_keys.caps.dbl_tap), k(Key::CapsLock),
+            mks, mss, mbs, self.sticky_first_stroke.get(), self.latching_first_stroke.get(),
+            self.in_right_btn_scroll_state.is_set(), fgnd,
+        )
+    }
+
+
+
     pub fn suspend_krusty (&'static self) {
+        tracing::warn! ("[SUSPEND_KRUSTY] triggered !!");
         let iproc = InputProcessor::instance();
         if iproc.are_hooks_set() {
             iproc.stop_input_processing();
@@ -415,6 +453,7 @@ impl KrustyState {
         Cursors::instance().apply_sys();
     }
     pub fn un_suspend_krusty (&'static self) {
+        tracing::warn! ("[UN_SUSPEND_KRUSTY] triggered !!");
         //InputProcessor::instance().begin_input_processing();
         //update_tray__krusty_suspend_state(false);
         self.unstick_all();

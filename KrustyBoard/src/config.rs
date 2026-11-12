@@ -1,10 +1,11 @@
-#![allow (non_snake_case)]
+#![allow (non_snake_case, non_upper_case_globals)]
 
 use std::ops::Not;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{OnceLock, RwLock};
-use std::{fs, io};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
+use std::time::SystemTime;
+use std::{fs, io, time};
 
 use tracing::{info, warn, Level};
 use tracing::metadata::LevelFilter;
@@ -16,7 +17,22 @@ use tracing_subscriber::prelude::*;
 use tracing_subscriber::reload::Handle;
 use tracing_subscriber::{reload, Layer, Registry};
 
-use toml_edit::DocumentMut;
+use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
+
+use crate::utils::Point;
+
+
+
+
+#[derive (Debug, Clone)]
+/// Deferred Executor sets up a deferred action until a (pushable/resettable) deadline has passed
+pub struct DeferredExecutor {
+    deadline : Arc <Mutex <SystemTime>>,
+}
+
+/// Action type to pass in to a DeferredExecutor
+pub type Action = Arc < dyn Fn() + Send + Sync + 'static >;
+
 
 
 
@@ -32,6 +48,14 @@ pub struct Config {
 
 
 // first some module level helper functions ..
+
+/// TOML distinguishes integers from floats, so read numeric values as either form
+/// (e.g. a user writing `krusty_conf_version = 1` instead of `1.0` should still be read correctly)
+fn item_as_float (item:&Item) -> Option <f32> {
+    item.as_float() .map (|n| n as f32)
+        .or_else (|| item.as_integer() .map (|n| n as f32))
+}
+
 /// Returns the directory of the currently running executable
 fn get_app_dir () -> Option<PathBuf> {
     std::env::current_exe().ok() .and_then (|p| p.parent() .map (|p| p.to_path_buf()))
@@ -49,6 +73,32 @@ fn _is_writeable (path: &Path) -> bool {
 fn is_writeable (path: &Path) -> bool {
     fs::OpenOptions::new().write(true).create(true).truncate(false).open(path).is_ok()
     // note that ^^ this is similar to 'touch' and will create an empty file if it doesnt exist
+}
+
+/// Converts an item into a regular (non-inline) toml table .. (or creates one if it wasnt table-like)
+fn into_regular_table (item:&mut toml_edit::Item, implicit:bool) -> &mut Table {
+    if !item.is_table() {
+        let mut table = std::mem::take (item) .into_table() .unwrap_or_default();
+        table.set_implicit (implicit);
+        *item = toml_edit::Item::Table (table);
+    }
+    item.as_table_mut().unwrap()
+}
+
+/// Gets (creating as needed) the regular toml table for a given qbar grid-name.
+/// Note that we're explicitly creating regular tables here rather than relying on the `toml["x"]["y"]` index-sugar,
+/// since the sugar turns any missing nested items into inline tables .. we want proper `[qbar_grid.<grid-name>]` sections
+/// (This also converts any inline tables written by older versions of the app)
+fn get_qbar_grid_table <'a> (toml:&'a mut DocumentMut, grid_name:&str) -> &'a mut Table {
+    let root = toml.as_table_mut();
+    let qbar_grid_item = root .entry ("qbar_grid") .or_insert_with (|| {
+        let mut table = Table::new();
+        table.set_implicit(true);    // only the child [qbar_grid.<grid-name>] headers should be rendered
+        toml_edit::Item::Table (table)
+    });
+    let qbar_grid = into_regular_table (qbar_grid_item, true);
+    let grid_item = qbar_grid .entry (grid_name) .or_insert_with (toml_edit::table);
+    into_regular_table (grid_item, false)
 }
 
 
@@ -73,7 +123,7 @@ impl Config {
 
     fn get_config_file (&self) -> Option<PathBuf> {
         let app_dir_loc = get_app_dir() .map (|p| p.join (Self::CONF_FILE_NAME));
-        //println! ("app_dir_loc: {:?}", app_dir_loc);
+        //tracing::debug! ("app_dir_loc: {:?}", app_dir_loc);
         //win_apis::write_win_dbg_string (&format!("KRUSTY : app_dir_loc: {:?}", &app_dir_loc));
         if app_dir_loc.as_ref() .is_some_and (|p| is_writeable(p)) {
             return app_dir_loc;
@@ -83,7 +133,7 @@ impl Config {
             let _ = fs::create_dir (app_data_dir.as_ref().unwrap());
         }
         let app_data_dir_loc = app_data_dir .map (|p| p.join (Self::CONF_FILE_NAME));
-        //println! ("app_data_dir_loc: {:?}", app_data_dir_loc);
+        //tracing::debug! ("app_data_dir_loc: {:?}", app_data_dir_loc);
         //win_apis::write_win_dbg_string (&format!("KRUSTYBOARD : app_data_dir_loc: {:?}", &app_data_dir_loc));
 
         if app_data_dir_loc .as_ref() .is_some_and (|p| is_writeable(p)) {
@@ -173,8 +223,11 @@ impl Config {
             ).unwrap() );
 
             let console_subscriber = tracing_subscriber::fmt::Layer::new()
-                .with_ansi(true) .with_timer(timer.clone()) //.with_filter(filter_handle)
-                .with_writer ( io::stderr.with_min_level(Level::WARN) .or_else(io::stdout) );
+                .with_ansi(true) .with_timer(timer.clone())
+                .with_writer ( io::stderr.with_min_level(Level::WARN) .or_else(io::stdout) )
+                .with_filter (LevelFilter::WARN);
+                // note ^^ : an unfiltered console layer would make the combined max-level-hint indeterminate
+                // .. which could disable static level filtering at runtime
 
             let file_subscriber = tracing_subscriber::fmt::Layer::new()
                 .with_writer(nb_log_appender)
@@ -197,7 +250,6 @@ impl Config {
             self.toml.read().unwrap().as_ref() .map (|d| d.to_string()).unwrap_or_default()
         );
     }
-    #[allow (dead_code)]
     fn write_back_toml_if_changed (&'static self) {
         let conf_path = self.get_config_file();
         if conf_path.is_none() { return }
@@ -206,6 +258,13 @@ impl Config {
         if toml_str != old_toml_str {
             let _ = fs::write (conf_path.as_ref().unwrap(), toml_str);
         }
+    }
+    /// Schedules a write-back of the toml config .. any subsequent calls within the deferral window
+    /// simply push the deadline forward, and only the last action executes (i.e. batched/debounced writes)
+    pub fn deferred_write_back_toml (&'static self) {
+        static dfr_ex: LazyLock <DeferredExecutor> = LazyLock::new (DeferredExecutor::default);
+        let action = Arc::new (move || self.write_back_toml_if_changed());
+        dfr_ex .setup_deferred_action (action, time::Duration::from_millis(300));
     }
 
 
@@ -225,13 +284,55 @@ impl Config {
     }
 
 
+
+    // The Quick-bar action-grids are defined in code, and are identified in configs by their grid-name
+    // .. entries are looked up under the [qbar_grid.<grid-name>] table .. if absent, the caller uses its code defaults
+    // (Note that we return Options rather than falling back to defaults, as the grid names themselves are user-defined)
+
+    pub fn read_conf__qbar_grid_visible (&self, grid_name:&str) -> Option <bool> {
+        self.toml.read().unwrap() .as_ref()
+            .and_then (|t| t.get("qbar_grid"))
+            .and_then (|g| g.get(grid_name))
+            .and_then (|e| e.get("visible"))
+            .and_then (|v| v.as_bool())
+    }
+    pub fn read_conf__qbar_grid_pos (&self, grid_name:&str) -> Option <Point> {
+        let toml = self.toml.read().unwrap();
+        let grid = toml.as_ref() .and_then (|t| t.get("qbar_grid")) .and_then (|g| g.get(grid_name))?;
+        let loc = grid .get("location")?;
+        Some ( Point {
+            x : loc .get("x") .and_then (|v| v.as_integer())? as i32,
+            y : loc .get("y") .and_then (|v| v.as_integer())? as i32,
+        } )
+    }
+
+    pub fn deferred_update_conf__qbar_grid_visible (&'static self, grid_name:&str, visible:bool) {
+        if let Some(toml) = self.toml.write().unwrap().as_mut() {   // serves as re-entrancy guard too
+            let grid = get_qbar_grid_table (toml, grid_name);
+            grid ["visible"] = toml_edit::value (visible);
+            self.deferred_write_back_toml();
+        }
+    }
+    pub fn deferred_update_conf__qbar_grid_pos (&'static self, grid_name:&str, pos:Point) {
+        if let Some(toml) = self.toml.write().unwrap().as_mut() {   // serves as re-entrancy guard too
+            let mut loc = InlineTable::new();
+            loc.insert ("x", Value::from (pos.x as i64));
+            loc.insert ("y", Value::from (pos.y as i64));
+            let grid = get_qbar_grid_table (toml, grid_name);
+            grid ["location"] = toml_edit::value (Value::InlineTable (loc));
+            self.deferred_write_back_toml();
+        }
+    }
+
+
+
     pub fn check_krusty_conf_version_match (&self) -> bool {
         let conf_version = self.toml.read().unwrap().as_ref().unwrap() .get("krusty_conf_version")
-            .and_then (|t| t.as_float().map(|n| n as f32)) .unwrap_or_default();
+            .and_then (item_as_float) .unwrap_or_default();
         info! ("Using user conf KrustyBoard.conf.toml with version string : {:?}", conf_version);
 
         let default_conf_version = self.default.get("krusty_conf_version")
-            .and_then (|t| t.as_float().map(|n| n as f32)) .unwrap_or_default();
+            .and_then (item_as_float) .unwrap_or_default();
 
         if conf_version != default_conf_version {
             warn! (" !!! WARNING !!! CONF VERSION MISMATCH : Expected {:?} .. Found {:?}", default_conf_version, conf_version);
@@ -241,6 +342,9 @@ impl Config {
     }
 
 
+    pub fn check_flag__qbar_enabled (&self) -> bool {
+        self.check_flag ("qbar_enabled")
+    }
     pub fn check_flag__logging_enabled (&self) -> bool {
         self.check_flag ("logging_enabled")
     }
@@ -259,5 +363,67 @@ impl Config {
         }
     }
 
+
+}
+
+
+
+
+impl Default for DeferredExecutor {
+    fn default () -> Self { Self::new() }
+}
+impl DeferredExecutor {
+
+    pub fn new () -> Self {
+        Self { deadline: Arc::new (Mutex::new (SystemTime::UNIX_EPOCH)) }
+    }
+    pub fn reset (&self) {
+        *self.deadline.lock().unwrap() = SystemTime::UNIX_EPOCH;
+    }
+    pub fn set_deferral_dur (&self, dur:time::Duration) {
+        if let Some(t) = SystemTime::now().checked_add(dur) {
+            *self.deadline.lock().unwrap() = t
+        }
+    }
+    pub fn add_deferral_dur (&self, dur:time::Duration) {
+        let mut deadline = self.deadline.lock().unwrap();
+        if let Some(t) = deadline.checked_add(dur) {
+            *deadline = t
+        }
+    }
+    pub fn is_reset (&self) -> bool {
+        *self.deadline.lock().unwrap() == SystemTime::UNIX_EPOCH
+    }
+    pub fn is_due (&self) -> bool {
+        let deadline = *self.deadline.lock().unwrap();
+        deadline != SystemTime::UNIX_EPOCH && deadline < SystemTime::now()
+    }
+
+    fn check_defered_action (&self, action:Action) {
+        // we'll check-and-reset atomically, (same logic as using reset/is_reset/is_due above, but under same lock)
+        {
+            let mut deadline = self.deadline.lock().unwrap();
+            if *deadline == SystemTime::UNIX_EPOCH || *deadline >= SystemTime::now() {
+                return
+                // ^^ deadline was reset, or pushed forward (so its not due yet)
+            }
+            *deadline = SystemTime::UNIX_EPOCH;
+        }
+        action();
+    }
+
+    /// Sets up a deferred action which will only trigger after a deferrable deadline has passed.<br>
+    /// Any subsequent calls to setup deferred action on this deadline will postpone this deadline (if pending).<br>
+    /// When the deadline triggers, (only) the last set action will be executed.<br>
+    /// Resetting a pending deadline effectively cancels any pending actions
+    pub fn setup_deferred_action (&self, action:Action, delay:time::Duration) {
+        // we simply set up a deadline and a thread to wake up and check
+        self.set_deferral_dur(delay);
+        let dfr_ex = self.clone();
+        std::thread::spawn ( move || {
+            std::thread::sleep (delay);
+            dfr_ex.check_defered_action(action);
+        } );
+    }
 
 }

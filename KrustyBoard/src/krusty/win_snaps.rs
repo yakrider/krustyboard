@@ -103,7 +103,7 @@ fn handle_pointer_window_drag (xt:i32, yt:i32, ks:KSR) {
     if ks.mode_states.some_q1234_mode_active.is_set() { win_grp_move_mirrored (dx + dx_snap, dy + dy_snap, ks) }
 }
 
-fn win_grp_move_mirrored (dx:i32, dy:i32, ks:KSR) {     //println!("{:?}",(dx,dy));
+fn win_grp_move_mirrored (dx:i32, dy:i32, ks:KSR) {
     let wsd = ks.win_snap_dat.read().unwrap();
     wsd.grp_rects .iter() .for_each (|(&hwnd,&rect)| {
         win_move_to (
@@ -470,7 +470,7 @@ pub unsafe extern "system" fn enum_windows_callback (hwnd:HWND, wsd_hwnd:LPARAM)
     }
     if win_check_minimized(hwnd.into()) { return retval }
 
-    //println!("{:?}",(hwnd, win_get_window_frame(hwnd.into()), get_exe_by_hwnd(hwnd.into()), get_win_class_by_hwnd(hwnd.into())));
+    //tracing::debug!("{:?}",(hwnd, win_get_window_frame(hwnd.into()), get_exe_by_hwnd(hwnd.into()), get_win_class_by_hwnd(hwnd.into())));
 
     let frame = win_get_window_frame (hwnd.into());
 

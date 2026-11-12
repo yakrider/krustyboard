@@ -135,6 +135,7 @@ impl ModeState {
                 }
                 self.down.set(); k.ks.mode_states.some_mode_state_active.set(); mss_cba();
                 k.ks.mouse.vwheel.spin_invalidated.set();
+                //tracing::debug! ("mode-key {:?} DOWN .. d:{} t:{}", self.ms_t, self.down.is_set() as u8, self.dbl_tap.is_set() as u8);
 
                 // we'll set modkey behavior to disable repeat by default (if caps is held) ..
                 // .. and for other cases, can set that selectively at combo declaration time
@@ -176,6 +177,7 @@ impl ModeState {
                 self.dbl_tap.clear(); k.ks.mode_states.refresh_mode_dbl_active_flag()
             }
             k.ks.mouse.vwheel.spin_invalidated.set();
+            //tracing::debug! ("mode-key {:?} UP .. d:{} t:{}", self.ms_t, self.down.is_set() as u8, self.dbl_tap.is_set() as u8);
             ev_proc_ds
         } ) );
         // and finally we can actually bind the action

@@ -182,7 +182,7 @@ pub struct ModKeys {
 fn afq_send (action : EvCbFn_QueuedProc_T) {
     if let Err(_err) = InputProcessor::instance().input_af_queue.send(action) {
         // meh, if we cant send it, the queue itself is fubared, oh well
-        println! ("error trying to send to input-processor af queue !!")
+        tracing::warn! ("error trying to send to input-processor af queue !!")
     }
 }
 
@@ -335,7 +335,7 @@ impl CapsModKey {
     }
 
     fn handle_key_down (&self, ks:KSR, ev:&Event) {
-        //println!("Caps DOWN : {:?}, inj: {:?}", ev.key, ev.injected);
+        //tracing::debug!("Caps DOWN : {:?}, inj: {:?}", ev.key, ev.injected);
 
         // note that for caps, we completely block it from ever being sent up, and just manage internally
         if !self.down.is_set() {
@@ -347,7 +347,7 @@ impl CapsModKey {
     }
 
     fn handle_key_up (&self, ks:KSR, _ev:&Event) {
-        //println!("Caps UP : {:?}, inj: {:?}", _ev.key, _ev.injected);
+        //tracing::debug!("Caps UP : {:?}, inj: {:?}", _ev.key, _ev.injected);
         self.down.clear();
         self.dbl_tap.clear();
         ks.proc_notice__modkey_up(caps)
@@ -546,6 +546,8 @@ impl KeyHandling for ModKey_Managed {
                 afq_send (Box::new (move || {
                     if bmk.down.is_set() && !bmk.active.is_set() {
                         bmk.mk.key().press(); bmk.active.set(); bmk.consumed.set();
+                        // if the key-up raced us between the check above and the press, undo it (else it'd never get released)
+                        if bmk.down.is_clear() { bmk.release_w_masking() }
                     }
                 } ) );
             } );
@@ -596,7 +598,7 @@ impl UnifModKey {
         if repeat || self.down.is_set() {     // repeats are blocked w/o further processing
             return EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
         }
-        //println!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);
+        //tracing::debug!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);
 
         // now first lets do some common work (physical state etc) ..
         self.down.set();
@@ -609,7 +611,7 @@ impl UnifModKey {
 
 
     fn handle_key_up (&'static self, ev: Event, ks:KSR) -> EvProc_Ds {
-        //println!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);
+        //tracing::debug!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);
         if ev.injected {
             self.active.clear();
             return EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
@@ -768,8 +770,15 @@ impl UnifModKey {
                     thread::spawn ( move || {
                         thread::sleep(time::Duration::from_millis(100));
                         // since we're delayed, we'll check if the modkeys are still down before reactivating
-                        if self.down.is_set() { self.reactivate() }
-                        if self.paired_down() { self.paired_reactivate() }
+                        // (and if the key-up races us between the check and the press, we undo the press)
+                        if self.down.is_set() {
+                            self.reactivate();
+                            if self.down.is_clear() { self.release_w_masking() }
+                        }
+                        if self.paired_down() {
+                            self.paired_reactivate();
+                            if !self.paired_down() { self.paired_release_w_masking() }
+                        }
                     } );
         } } } )
     }

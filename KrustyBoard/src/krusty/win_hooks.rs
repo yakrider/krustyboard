@@ -92,7 +92,7 @@ impl WinEventsListener {
     ) {
         if id_object == 0 && id_child == 0 {    // i.e its a parent window
             //let t = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
-            //println!("--> {:16} : hook event: 0x{:X}, hwnd:{:?}, id_object: 0x{:4X}", t, event, hwnd, id_object);
+            //tracing::debug!("--> {:16} : hook event: 0x{:X}, hwnd:{:?}, id_object: 0x{:4X}", t, event, hwnd, id_object);
             match event {
                 EVENT_SYSTEM_FOREGROUND   =>  WinEventsListener::instance().proc_win_report__fgnd_hwnd     (hwnd.into()),
                 EVENT_SYSTEM_MINIMIZEEND  =>  WinEventsListener::instance().proc_win_report__fgnd_hwnd     (hwnd.into()),
@@ -111,13 +111,13 @@ impl WinEventsListener {
     }
 
     fn proc_win_report__title_changed (&'static self, hwnd:Hwnd) {
-        //println! ("@{:?} title-changed: {:?}", self._stamp(), hwnd);
+        //tracing::debug! ("@{:?} title-changed: {:?}", self._stamp(), hwnd);
         if self.fgnd_info.read() .is_ok_and (|fi| fi.hwnd == hwnd) {
             spawn ( move || { self.update_fgnd_info_title(hwnd) } );
         }
     }
     fn proc_win_report__fgnd_hwnd (&'static self, hwnd:Hwnd) {
-        //println! ("@{:?} fgnd: {:?}", self._stamp(), hwnd);
+        //tracing::debug! ("@{:?} fgnd: {:?}", self._stamp(), hwnd);
         if utils::check_window_visible(hwnd) {
             spawn ( move || { self.update_fgnd_info(hwnd) } );
         }
@@ -138,7 +138,7 @@ impl WinEventsListener {
         let class = utils::get_win_class_by_hwnd (hwnd);
 
         let info = FgndInfo { hwnd, pid, exe, title, class };
-        //println! ("fgnd: {:?}, exe: {:?}", hwnd, &fi_new.exe);
+        //tracing::debug! ("fgnd: {:?}, exe: {:?}", hwnd, &fi_new.exe);
 
         // lets also exclude dusky overlays
         if info.class .contains ("WinDusky Overlay Host") { return }

@@ -389,6 +389,7 @@ impl CombosMap {
         let pcm  = unsafe { & *self.combos_map.as_ptr() };
         let mut proc_res = ProcCVsResult::default();
         if let Some(cvs) = pcm.get(combo) {
+            //tracing::debug! ("combo match : {:?} .. ev : {:?}", combo, ev);
             proc_res = self.process_combo_afs (cvs, ev, fgnd);
         }
         proc_res
@@ -442,8 +443,8 @@ impl CombosMap {
 
     /// combos (and fallback) action handler for current key-event, based on current modes/mod-key states
     pub fn combo_maps_handle_input (&'static self, bmk:BindingsMapKey, ev:&Event) {
-        //println! ("combo-map-key: {:?}", bmk);
-        //println! ("event: {:?}", ev);
+        //tracing::debug! ("combo-map-key: {:?}", bmk);
+        //tracing::debug! ("event: {:?}", ev);
         // we'll assume that by the time we're here, callbacks for modifier-keys and mode-keys have already updated their flags
         // note also, that from binding setup, we shouldnt get modifier keys or caps sent here for processing
 
@@ -492,7 +493,8 @@ impl CombosMap {
         } else if self.ks.mod_keys.some_win_down() { // note that win is set to only be active upon dbl-tap
             // so .. for non-dbl win-combo, we could leave it empty or fallback to actual win-combo if its not too annoying
             self.ks.mod_keys.lwin.active_action(fbaf)()       // <-- temp hopefully until we get used to double-tap ??
-        } else {    //println!("passthrough: {:?}",key);
+        } else {
+            //tracing::debug!("passthrough: {:?}",key);
             // others, incl single/double ctrl/shift/lalt/no-mod presses should all work naturally via passthrough
             fbaf()
         }

@@ -126,7 +126,7 @@ pub fn start_system_tray_monitor() {
     let unsuspend_hotkey = HotKey::new ( Some (Modifiers::CAPS_LOCK | Modifiers::ALT), Code::Insert );
     // ^^ since tauri modifiers are bitmasks, if we want ALT -AND- SHIFT, we have to specify mask as ALT | SHIFT .. (silly but oh well)
     if hotkey_mgr.register(unsuspend_hotkey) .is_err() {
-        println! ("WARNING : Failed to register unsuspend hotkey !!")
+        tracing::warn! ("WARNING : Failed to register unsuspend hotkey !!")
     }
 
     let proxy = event_loop_proxy.clone();
@@ -138,7 +138,7 @@ pub fn start_system_tray_monitor() {
 
     let events_handler = move |event:KrustyTauriEvent| {
         let ks = KrustyState::instance();
-        //println!("krusty-tauri-event: {event:?}");
+        //tracing::debug!("krusty-tauri-event: {event:?}");
 
         match event {
 
@@ -199,14 +199,14 @@ pub fn start_system_tray_monitor() {
 
 
 fn handle_restart_request () {
-    println! ("Attempting to Restart KrustyBoard !!");
+    tracing::warn! ("Attempting to Restart KrustyBoard !!");
 
     let mut cmd = Command::new (std::env::current_exe().unwrap());
     cmd .creation_flags ((DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW).0);
 
     // we pass a '-r' arg so that on restart we'll wait a bit before trying to re-register hotkeys etc
     if let Ok (proc) = cmd .arg("-r") .spawn() {
-        println! ("Launched a new Krusty process with pid: {:?}", proc.id());
+        tracing::info! ("Launched a new Krusty process with pid: {:?}", proc.id());
     }
     std::process::exit(0);
 }

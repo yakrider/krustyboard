@@ -60,7 +60,7 @@ impl HookGuard {
 
         let mut guard = self.guard.lock().unwrap();
         if guard.is_some() {
-            println! ("killing hook-guard with pid : {:?}", guard.as_ref().unwrap().id());
+            tracing::warn! ("killing hook-guard with pid : {:?}", guard.as_ref().unwrap().id());
             let _ = guard.as_mut().unwrap().kill();
             *guard = None;
         }
@@ -77,7 +77,7 @@ impl HookGuard {
             let mut cmd = Command::new (env::current_exe().unwrap());
             cmd .creation_flags (CREATE_NO_WINDOW.0);
             if let Ok (guard) = cmd .arg("--hook-guard") .spawn() { unsafe {
-                println! ("Launched a new hook-guard with pid: {:?}", guard.id());
+                tracing::info! ("Launched a new hook-guard with pid: {:?}", guard.id());
                 // we'll also add this process to our job (so it will be cleaned up if we get killed/exit)
                 let gh = OpenProcess (PROCESS_TERMINATE | PROCESS_SET_QUOTA, false, guard.id());
                 if let (Some(jh), Ok(gh)) = (self.job, gh) {

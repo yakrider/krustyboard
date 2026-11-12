@@ -200,6 +200,13 @@ impl KbdKey {
 
 
 
+/// Returns whether the OS async-key-state currently reports this key as down. <br>
+/// (Note that for keys we suppress at our hook (e.g caps/ralt) this reflects only what the OS actually got to see)
+pub fn key_is_down_async (key:Key) -> bool {
+    (unsafe { GetAsyncKeyState (u64::from(key) as i32) } >> 0x0F) != 0
+}
+
+
 /// Sends simulated keyboard events to OS for injection into events-stream
 fn send_keybd_input (key_code: u16, up_not_down:bool, sc_not_vk:bool) {
 

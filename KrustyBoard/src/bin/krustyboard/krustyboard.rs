@@ -119,6 +119,7 @@ impl FSC {
 fn check_ide_fgnd      (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::IDE }
 fn check_terminal_fgnd (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::Terminal }
 fn check_browser_fgnd  (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::Browser }
+fn check_winmerge_fgnd (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::WinMerge }
 fn check_switche_fgnd  (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::Switche }
 fn check_alt_tab_fgnd  (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::AltTab }
 fn check_explorer_fgnd (fg: &FgndInfo) -> bool { ExeGroups::check (&fg.exe) == ExeGroups::Explorer }
@@ -136,6 +137,7 @@ fn check_title_contains (fg: &FgndInfo, title_frag: &str) -> bool { fg.title .co
 #[allow (dead_code)] fn ide_fgnd()        -> ComboCond { fg_cond ( check_ide_fgnd ) }
 #[allow (dead_code)] fn terminal_fgnd()   -> ComboCond { fg_cond ( check_terminal_fgnd ) }
 #[allow (dead_code)] fn browser_fgnd()    -> ComboCond { fg_cond ( check_browser_fgnd ) }
+#[allow (dead_code)] fn winmerge_fgnd()   -> ComboCond { fg_cond ( check_winmerge_fgnd ) }
 #[allow (dead_code)] fn switche_fgnd()    -> ComboCond { fg_cond ( check_switche_fgnd ) }
 #[allow (dead_code)] fn alt_tab_fgnd()    -> ComboCond { fg_cond ( check_alt_tab_fgnd ) }
 #[allow (dead_code)] fn explorer_fgnd()   -> ComboCond { fg_cond ( check_explorer_fgnd ) }
@@ -144,6 +146,7 @@ fn check_title_contains (fg: &FgndInfo, title_frag: &str) -> bool { fg.title .co
 
 #[allow (dead_code)] fn ide_not_fgnd()        -> ComboCond { fg_cond ( |fg| !check_ide_fgnd (fg) ) }
 #[allow (dead_code)] fn browser_not_fgnd()    -> ComboCond { fg_cond ( |fg| !check_browser_fgnd (fg) ) }
+#[allow (dead_code)] fn winmerge_not_fgnd()   -> ComboCond { fg_cond ( |fg| !check_winmerge_fgnd (fg) ) }
 #[allow (dead_code)] fn switche_not_fgnd()    -> ComboCond { fg_cond ( |fg| !check_switche_fgnd (fg) ) }
 #[allow (dead_code)] fn alt_tab_not_fgnd()    -> ComboCond { fg_cond ( |fg| !check_alt_tab_fgnd (fg) ) }
 #[allow (dead_code)] fn explorer_not_fgnd()   -> ComboCond { fg_cond ( |fg| !check_explorer_fgnd (fg) ) }
@@ -281,8 +284,7 @@ fn setup_unstick_all  (k:KR) {
     // caps-caps-F12 -> suspend  .. (F12 typically has 'End' as oem Fn overload, next to Insert)
     k.cm .add_combo ( cg().k(F12).m(caps_dbl),  ag().af (Arc::new (move || k.ks.suspend_krusty())) );     // caps-caps-F12/End --> Suspend
 
-    // sadly, there's no easy way to do 'resume' once we stop listening to kbd inputs .. (and would have to use tray-menu)
-    // (if really wanted, could try and use hotkeys-manager from tauri and set that one at that level .. meh)
+    // ** Note that via tray hotkeys-manager, we've set Caps-Alt-Insert as Unsuspend hotkey (as krusty will be blind upon suspend)
 
     /// debug printout of cur state
     //let print_ks = Arc::new (move || { thread::spawn (move || println!("{:#?}",ks) ); } );
@@ -1223,7 +1225,12 @@ fn setup_win_key_combos (k:KR) {
     // win-e should bring up whatever we configured for file-explorer alternative
     //k.cm .add_combo ( cg().k(E).no_rpt().m(lwin).s(msE),   ag().af(action(start_alt_file_explorer)) );
     // ^^ we no longer use q-dir .. regular explorer should work fine
-    k.cm .add_combo ( cg().k(E).no_rpt().m(lwin).s(msE),   ag().k(E).m(lwin) );
+    //k.cm .add_combo ( cg().k(E).no_rpt().m(lwin).s(msE),   ag().k(E).m(lwin) );
+    k.cm .add_combo ( cg().k(E).no_rpt().m(lwin),   ag().k(O).m(ctrl).m(alt).m(shift) );  // recycle opus window
+    k.cm .add_combo ( cg().k(E).m(lwin).m(caps),    ag().k(E).m(win).m(shift) );          // new opus window
+    // ^^ we'll instead explicitly invoke dopus
+    k.cm .add_combo ( cg().k(E).no_rpt().m(lwin_dbl).s(msE),   ag().k(E).m(lwin) );
+    // ^^ and have the actual win-e invoked via win-win-e still open the native windows explorer
 
     // since msE is often used in first-stroke-combos etc, we'll ensure held win-ee etc dont spam piles of explorer windows
     k.cm .add_combo ( cg().k(E).no_rpt().m(lwin    ).s(msE_dbl),  ag().af (no_action()) );
@@ -1604,6 +1611,10 @@ fn setup_misc_standalone_combos (k:KR) {
 
     // quick shortcut to reset system cursors .. mostly useful while impl/testing it
     k.cm .add_combo ( cg().k(C).m(caps_dbl).m(lalt),  ag().af (action (|| Cursors::instance().apply_sys())) );
+
+
+    // winmerge .. its keymaps arent customizable, so we'll re-route F5 to do reload instead of just reset
+    k.cm .add_combo ( cg().k(F5).c(winmerge_fgnd()),  ag().k(F5).m(lctrl) );
 
 
 }
@@ -2961,7 +2972,7 @@ fn setup_sst_silence_stream (_k:KR) {
                 //tracing::info! ("sys-event : {}", sys_ev_t);
                 //if sys_ev_t == SysEvent_T::SysEv_Resume || sys_ev_t == SysEvent_T::SysEv_Unlock {
                 if sys_ev_t == SysEvent_T::SysEv_Resume {
-                    tracing::warn! ("got system resume .. refreshing speaker stream for mem leakage control!");
+                    tracing::warn! ("got sys-event [RESUME] .. refreshing speaker stream for mem leakage control!");
                     mem_guard::AudioMemGuard::instance().refresh();
                 }
             }
@@ -3190,6 +3201,7 @@ pub fn main () {
     let conf = config::Config::instance();
     let _guard = conf.setup_log_subscriber();
 
+    tracing::info! (" ------------ [ KRUSTY BOARD STARTUP ] ------------ ");
     tracing::info! ("Initializing KrustyBoard ...");
 
     // setup the whole krusty keyboard configuration

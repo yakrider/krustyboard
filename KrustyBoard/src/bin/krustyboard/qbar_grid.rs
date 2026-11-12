@@ -775,19 +775,21 @@ pub fn grid_provider_builder (ctx: &Context) -> GetGridFn  {
     let default_pos = Arc::new ( PointAtomic::new (start_pos) );
 
 
-    // disabled grid .. (for cases where we want no grid, but w/o having to toggle the general/base grid)
-    static _disabled_s : OnceLock <Arc <ActionGrid>> = OnceLock::new();
-    let _disabled = _disabled_s.get_or_init ( move || {
-        Arc::new ( ActionGrid { enabled: Flag::new(false), ..ActionGrid::default() } )
-    } );
-
-
     // utility fns to help build the grid
+    // note that the global qbar-enabled flag lives with the QuickBar itself, while here we pick up the per grid-name
+    //   entries from configs, with their own visible-state and location .. if absent, we go with the code defaults
+    let conf = config::Config::instance();
     let build_action_grid = |label: &str, grid: Vec <Vec <Arc <ActionCell>>>, cur_pos: Arc <PointAtomic>| {
+        let visible = conf .read_conf__qbar_grid_visible (label) .unwrap_or (true);
+        let cur_pos = conf .read_conf__qbar_grid_pos (label)
+            .map (|p| Arc::new (PointAtomic::new (p)))
+            .unwrap_or (cur_pos);
         Arc::new ( ActionGrid {
             label : label.into(),
             cell_sz : CellDims::new (38,22),
             grid_sz : GridDims::new (3, 3),
+            is_visible : Flag::new (visible),
+            is_persist : Flag::new (visible),
             grid, cur_pos,
             ..ActionGrid::default()
         } )
@@ -848,7 +850,7 @@ pub fn grid_provider_builder (ctx: &Context) -> GetGridFn  {
 
 
 
-    //let grids = [base(), _disabled, ide(), web(), trading_view()];
+    //let grids = [base(), ide(), web(), trading_view()];
     //let dbg_grids = Arc::new ( move || {
     //    for g in grids.as_ref() {
     //        println! ("vpp{:?}", (&g.label, g.is_visible.is_set(), g.is_persist.is_set(), g.prior_persist.is_set()))

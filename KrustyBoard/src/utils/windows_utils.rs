@@ -255,7 +255,8 @@ pub fn win_get_work_area () -> RECT { unsafe {
 } }
 
 
-pub fn win_activate (hwnd:Hwnd) { unsafe {     //println!("winapi activate {:?}",hwnd);
+pub fn win_activate (hwnd:Hwnd) { unsafe {
+    //tracing::debug!("winapi activate {:?}",hwnd);
     //ShowWindowAsync (hwnd, SW_NORMAL);
     // ^^ this will cause minimized/maximized windows to be restored
     if win_check_minimized (hwnd) {
@@ -267,19 +268,24 @@ pub fn win_activate (hwnd:Hwnd) { unsafe {     //println!("winapi activate {:?}"
     let _ = SetForegroundWindow (hwnd.into());
 } }
 
-pub fn win_send_to_back (hwnd:Hwnd) { unsafe {     //println!("winapi send to back {:?}",(&hwnd));
+pub fn win_send_to_back (hwnd:Hwnd) { unsafe {
+    //tracing::debug!("winapi send to back {:?}",(&hwnd));
    let _ = SetWindowPos (hwnd.into(), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
 } }
-pub fn win_hide (hwnd:Hwnd) { unsafe {      //println!("winapi hide {:?}",hwnd);
+pub fn win_hide (hwnd:Hwnd) { unsafe {
+    //tracing::debug!("winapi hide {:?}",hwnd);
     let _ = ShowWindow (hwnd.into(), SW_HIDE);
 } }
-pub fn win_show (hwnd:Hwnd) { unsafe {      //println!("winapi show {:?}",hwnd);
+pub fn win_show (hwnd:Hwnd) { unsafe {
+    //tracing::debug!("winapi show {:?}",hwnd);
     let _ = ShowWindow (hwnd.into(), SW_SHOW);
 } }
-pub fn win_show_no_activate (hwnd:Hwnd) { unsafe {      //println!("winapi show no-act {:?}",hwnd);
+pub fn win_show_no_activate (hwnd:Hwnd) { unsafe {
+    //tracing::debug!("winapi show no-act {:?}",hwnd);
     let _ = ShowWindow (hwnd.into(), SW_SHOWNOACTIVATE);
 } }
-pub fn win_close (hwnd:Hwnd) { unsafe {     //println!("winapi close {:?}",hwnd);
+pub fn win_close (hwnd:Hwnd) { unsafe {
+    //tracing::debug!("winapi close {:?}",hwnd);
     //CloseWindow(hwnd);
     // note ^^ that the u32 'CloseWindow' cmd actually minimizes it, to close, send it a WM_CLOSE msg
     let _ = PostMessageA (Some(hwnd.into()), WM_CLOSE, WPARAM::default(), LPARAM::default());

@@ -361,7 +361,7 @@ fn check_wheel_spaced (whl:&MouseWheelState, ev:&Event) -> bool {
 
     let last_stamp = whl.last_stamp.swap(ev.stamp);
 
-    //println!("{:#?}", ev.stamp - last_stamp);
+    //tracing::debug!("{:#?}", ev.stamp - last_stamp);
     // from ^^ these, looked like max inertial gap is 120 (min 7ms, usually <100)
 
     if !whl.spin_invalidated.is_set() {

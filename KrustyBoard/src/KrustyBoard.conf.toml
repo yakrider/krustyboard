@@ -32,7 +32,36 @@ logging_level = "INFO"
 
 
 
+# Enable the quick-bar action-grid .. default is true
+# Note: Changes to this are only picked up upon restarting the application
+qbar_enabled = true
+
 # Note that any applications running elevated (i.e. as admin) can only have Krusty inputs passed to them if Krusty is running elevated too.
+
+
+# Quick-bar Action-Grid settings ..
+# The action-grids themselves are defined in code (in qbar_grid.rs), and are identified here by their grid-name
+# (e.g "base", "ide", "web", "TradingView") .. only grids with a matching entry here will have their state/location read
+# at startup, and thereafter updated when they are shown/hidden or moved at runtime.
+# Any grid without an entry here will use the defaults specified in code, and entries will be added/populated as needed.
+#
+# The supported per-grid keys are:
+#   visible  : whether the quick-bar should be shown while that grid is active (default is true, e.g. upon startup)
+#   location : { x, y } in pixels, as distances from the top-left corner of the screen
+#
+# Note that the app writes these as proper [qbar_grid.<grid-name>] sections, e.g :
+#   [qbar_grid.base]
+#   visible = false
+#   location = { x = 3390, y = 250 }
+#
+[qbar_grid.base]
+
+[qbar_grid.ide]
+
+[qbar_grid.web]
+
+[qbar_grid.TradingView]
+
 
 
 
