@@ -4,9 +4,10 @@ use std::thread;
 use std::time::Duration;
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicIsize, Ordering};
-use std::sync::mpsc::SyncSender;
+
 use eframe::emath::{pos2, Rect, vec2};
 use eframe::epaint::{Color32, Vec2};
+
 use egui::{Align2, Context, FontFamily, FontId, PointerButton, StrokeKind, TextureHandle, ViewportBuilder};
 use tao::rwh_06::{HasWindowHandle, RawWindowHandle};
 
@@ -75,60 +76,31 @@ pub type IconFn = Arc <dyn Fn() -> Option <&'static Icon> + Send + Sync + 'stati
 
 
 #[derive (Clone)]
-/// ActionCell holds all the behaviors for a cell in the Quick-bar ActionGrid
-/// .. (incl wheel-fwd/bkwd, hover/hover-end, press/release, click) <br>
+/// ActionCell holds the identity and render-time bits for a cell in the Quick-bar ActionGrid <br>
+/// .. (the actual behaviors live out-of-band as regular combos on qbar-events -- see cg().qc(..).ev(..)
+///    and qbar_grid::setup .. the cell's id is what those combos get qualified with) <br>
 /// The order of reporting for clicks seems to be .. press -> release -> click <br>
 /// (Note ofc that there are many other egui reported interactions that we're not ignoring here)
 ///
 pub struct ActionCell {
+
+    /// the registered id for this cell (qbar.register_cell .. name-stable) -- snapshotted into qbar-events,
+    /// and picked up as the cell-dim when combo-processing builds the cur-combo
+    pub cell_id : QbarCellId,
 
     pub label   : Option <Label>,
     pub icon_fn : Option <IconFn>,
 
     pub indicator : Option <IndicatorFn>,
 
-    pub on_wheel_bkwd  : AF,
-    pub on_wheel_frwd  : AF,
-    pub on_hwheel_bkwd : AF,
-    pub on_hwheel_frwd : AF,
-
-    pub on_hover_start : AF,
-    pub on_hover_end   : AF,
-
-    pub on_press   : AF,
-    pub on_release : AF,
-    pub on_click   : AF,
-
-    pub on_rbtn_press   : AF,
-    pub on_rbtn_release : AF,
-    pub on_rbtn_click   : AF,
-
-    pub on_mbtn_press   : AF,
-    pub on_mbtn_release : AF,
-    pub on_mbtn_click   : AF,
-
 }
 
 impl Default for ActionCell {
     fn default() -> ActionCell { ActionCell {
-        label           : None,
-        icon_fn         : None,
-        indicator       : None,
-        on_wheel_bkwd   : Arc::new (|| {}),
-        on_wheel_frwd   : Arc::new (|| {}),
-        on_hwheel_bkwd  : Arc::new (|| {}),
-        on_hwheel_frwd  : Arc::new (|| {}),
-        on_hover_start  : Arc::new (|| {}),
-        on_hover_end    : Arc::new (|| {}),
-        on_press        : Arc::new (|| {}),
-        on_release      : Arc::new (|| {}),
-        on_click        : Arc::new (|| {}),
-        on_rbtn_press   : Arc::new (|| {}),
-        on_rbtn_release : Arc::new (|| {}),
-        on_rbtn_click   : Arc::new (|| {}),
-        on_mbtn_press   : Arc::new (|| {}),
-        on_mbtn_release : Arc::new (|| {}),
-        on_mbtn_click   : Arc::new (|| {}),
+        cell_id    : QbarCellId::default(),
+        label      : None,
+        icon_fn    : None,
+        indicator  : None,
     } }
 }
 
@@ -209,9 +181,9 @@ impl ActionGrid {
 
 
 
-pub type GetGridBuilderFn = Box <dyn Fn (&Context) -> GetGridFn + Send + Sync + 'static>;
+pub type GridSetupFn = Box <dyn Fn (&Context) + Send + Sync + 'static>;
 
-pub type GetGridFn = Box <dyn Fn() -> &'static ActionGrid + Send + Sync + 'static>;
+pub type GetGridFn = Box <dyn Fn() -> Arc <ActionGrid> + Send + Sync + 'static>;
 
 
 # [derive ()]
@@ -221,19 +193,15 @@ pub struct QuickBar {
     is_shown    : Flag,
     drag_active : Flag,
 
-    // we'll grab hwnd and ctx when the bar comes up
-    ctx  : OnceLock <Context>,
-    hwnd : AtomicIsize,
+    // we'll grab iproc, hwnd, and ctx when the bar comes up
+    iproc : &'static InputProcessor,
+    ctx   : OnceLock <Context>,
+    hwnd  : AtomicIsize,
 
-    // we'll also grab the input-proc af-queue at init time
-    afq :  SyncSender<EvCbFn_QueuedProc_T>,
+    /// users should set this fn so they can get egui-ctx at startup to setup the grid (e.g. load icon textures etc)
+    grid_setup_fn : OnceLock <GridSetupFn>,
 
-    // to get the grid-provider, we'll need to pass the egui context (upon egui start)
-    // (which can then be used to preload textures into the ctx etc)
-    // .. so we'll let users register a grid-provider-builder fn that we'll call then
-    get_grid_builder : OnceLock <GetGridBuilderFn>,
-
-    // and so thatd return a grid_provider which we'll store and use at rendering time
+    /// users should set this fn so qbar can dynamically query for qbar grid at runtime (e.g. for fgnd dependent layout)
     get_grid_fn : OnceLock <GetGridFn>,
 
     // we'll keep a flag on when the update fn might need to refresh grid (coz fgnd change etc)
@@ -256,13 +224,12 @@ impl QuickBar {
                 is_shown    : Flag::default(),
                 drag_active : Flag::default(),
 
-                ctx  : OnceLock::new(),
-                hwnd : AtomicIsize::default(),
+                iproc : InputProcessor::instance(),
+                ctx   : OnceLock::new(),
+                hwnd  : AtomicIsize::default(),
 
-                afq : InputProcessor::instance().input_af_queue.clone(),
-
-                get_grid_builder : OnceLock::new(),
-                get_grid_fn      : OnceLock::new(),
+                grid_setup_fn : OnceLock::new(),
+                get_grid_fn   : OnceLock::new(),
 
                 refresh_grid  : Flag::default(),
                 freeze_grid   : Flag::default(),
@@ -270,27 +237,24 @@ impl QuickBar {
         )
     }
 
-    // action execution will be done via the input-processor's af-queue
-    pub fn afq_send (&self, af: &AF) {
-        let af = af.clone();
-        if self.afq .send ( Box::new ( move || af() ) ) .is_err() {
-            tracing::error! ("error trying to send qbar cell action to input-processor af queue !!")
-        }
+    /// users should register a fn so they can get egui-ctx at startup to setup the grid (e.g. load icon textures etc)
+    pub fn register_grid_setup_fn (&self, gsfn: GridSetupFn) {
+        let _ = self.grid_setup_fn.set(gsfn);
+    }
+    /// users should register a fn so qbar can dynamically query for qbar grid at runtime (e.g. for fgnd dependent layout)
+    pub fn register_get_grid_fn (&self, gsfn: GetGridFn) {
+        let _ = self.get_grid_fn.set(gsfn);
     }
 
     // we'll have a thin getter-fn to actually query for the grid from the get-grid fn on demand
-    pub fn get_grid (&self) -> Option <&'static ActionGrid> {
+    pub fn get_grid (&self) -> Option <Arc <ActionGrid>> {
         self.get_grid_fn.get() .map (|ggfn| ggfn())
-    }
-
-    pub fn set_grid_provider_builder (&self, ggbfn: GetGridBuilderFn) {
-        let _ = self.get_grid_builder.set(ggbfn);
     }
 
     pub fn set_dragging (&self, is_dragging:bool) {
         if !is_dragging && self.drag_active.is_set() {
             if let Some(grid) = self.get_grid() {
-                self.persist_pos (grid);
+                self.persist_pos (&grid);
             }
         }
         self.drag_active.store (is_dragging);
@@ -362,7 +326,7 @@ impl QuickBar {
     pub fn set_persistent (&self) {
         if let Some(grid) = self.get_grid() {
             grid.is_persist.set();
-            if grid.is_visible.is_set() { self.persist_pos(grid) }
+            if grid.is_visible.is_set() { self.persist_pos(&grid) }
             config::Config::instance() .deferred_update_conf__qbar_grid_visible (&grid.label, true);
         }
     }
@@ -418,7 +382,7 @@ impl QuickBar {
         grid.is_persist.store(persist);
         self.refresh_grid.set();
 
-        let px_sz = self.get_scaled_grid_px_sz (grid);
+        let px_sz = self.get_scaled_grid_px_sz (&grid);
 
         let pos = if !at_cursor {
             grid.cur_pos.load()
@@ -429,7 +393,7 @@ impl QuickBar {
             // ^^ exact centering lands on grid border, so we'll add slight vertical displacement
             pos
         };
-        self.reposition_qbar (&pos, grid);
+        self.reposition_qbar (&pos, &grid);
         self.defocus();
     }
 
@@ -466,7 +430,7 @@ impl QuickBar {
         // we'll cache the persist state into prior_persist so we can check whether to persist upon invoc-clear
         grid.prior_persist .store (grid.is_persist.is_set());
         // and if we are to persist, we should update the persist position
-        if grid.is_persist.is_set() { self.persist_pos(grid); }
+        if grid.is_persist.is_set() { self.persist_pos(&grid); }
         // then we simply re-open/move but w/o persist flag (ofc can click on drag-spot to make it persist)
         self.show (false, true);
     }
@@ -574,24 +538,21 @@ impl QuickBar {
                     utils::win_set_anim_disabled (Hwnd(hr.hwnd.into()), true);
                     //utils::win_set_full_transparent (Hwnd(hr.hwnd.into())); // <- no difference
 
-                    // and we can use the ctx to call the configured grid-provider builder ..
-                    // .. which will preload any icons, and generate the grid-provider for us
-                    // .. then we'll use that to further setup the startup state for the qbar window
-                    if let Some(ggbfn) = self.get_grid_builder.get() {
-                        let get_grid_fn = ggbfn (&cc.egui_ctx);
-                        let cur_grid = get_grid_fn.as_ref()();
-                        thread::spawn ( move || {
-                            thread::sleep (Duration::from_millis(20));
-                            // if the grid for the active window wanted persistence, we'll show it at startup
-                            if cur_grid.is_persist.is_set() {
-                                self.show (true, false);
-                            } else {
-                                self.hide(true);
-                            }
-                        } );
-                        // and finally we can store the grid-provider fn itself
-                        let _ = self.get_grid_fn .set (get_grid_fn);
-                    }
+                    // we can now call the user registered grid-setup fn with egui-ctx so icons can be loaded etc
+                    let gsfn = self.grid_setup_fn.get().expect("A 'grid setup' Fn must be registered before starting QuickBar");
+                    let _ = gsfn (&cc.egui_ctx);
+
+                    // we can now access the current grid and have the qbar show/hide as appropriate
+                    let ggfn = self.get_grid_fn.get().expect("A runtime 'get grid' Fn must be registered before starting QuickBar");
+                    thread::spawn ( move || {
+                        thread::sleep (Duration::from_millis(20));
+                        let cur_grid = ggfn();
+                        if cur_grid.is_persist.is_set() {
+                            self.show (true, false);
+                        } else {
+                            self.hide(true);
+                        }
+                    } );
 
                     // and finally we can let things start
                     Ok (app())
@@ -614,6 +575,8 @@ impl eframe::App for &QuickBar {
     //
     fn update (&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
 
+        use QbarCellEv_T::*;
+
         // we'll simulate 'mouse-leave' on a cell by tracking last-hovered cell and comparing with cur-hc
         // (and e.g. we'll use the hover-end on the ctrl-tab cell to release the ctrl)
         // note that using static mut rquires us to use unsafe .. should be ok here coz only the same thread calls here
@@ -621,7 +584,7 @@ impl eframe::App for &QuickBar {
 
         // we also allow dynamically updating the grid based on fgnd context, so we'll want to cache a grid ref for cur painting ..
         // then if the grid changes, we'll pick up the change in the next repaint
-        static mut grid_s : OnceLock <&ActionGrid> = OnceLock::new();
+        static mut grid_s : OnceLock <Arc<ActionGrid>> = OnceLock::new();
         let grid = unsafe { grid_s .get_or_init (|| self.get_grid().unwrap()) };
         // ^^ we'd never get here without having a grid-provider
 
@@ -630,14 +593,14 @@ impl eframe::App for &QuickBar {
             self.refresh_grid.clear();
             if let Some(grid) = grid_s.get_mut() {
                 let Some(new_grid) = self.get_grid() else { return };
-                if !std::ptr::eq (*grid, new_grid) {
+                if !Arc::ptr_eq (grid, &new_grid) {
                     if self.is_enabled.is_set() && new_grid.is_visible.is_set() {
                         if new_grid.grid_sz != grid.grid_sz || new_grid.cell_sz != grid.cell_sz {
-                            self.resize(new_grid);
+                            self.resize(&new_grid);
                         }
-                        let (grid_pos, grid_dims) = (new_grid.cur_pos.load(), self.get_scaled_grid_px_sz(new_grid));
+                        let (grid_pos, grid_dims) = (new_grid.cur_pos.load(), self.get_scaled_grid_px_sz(&new_grid));
                         if grid_pos != grid.cur_pos.load() {
-                            self.reposition_qbar (&new_grid.cur_pos.load(), new_grid);
+                            self.reposition_qbar (&new_grid.cur_pos.load(), &new_grid);
                         }
                         if self.is_shown.is_clear() {
                             self.show (new_grid.is_persist.is_set(), false);
@@ -665,7 +628,7 @@ impl eframe::App for &QuickBar {
             // we can exit early, but we'll clear up and notify any active hov-cell if that might have had hover
             unsafe {
                 if let Some(last_hc) = hov_cell.as_ref() {
-                    self.afq_send (&last_hc.on_hover_end);
+                    self.iproc.inject_qbar_event (last_hc.cell_id, HoverEnd);
                 }
                 hov_cell = None;
             }
@@ -733,8 +696,8 @@ impl eframe::App for &QuickBar {
                         if let Some(lhc) = last_hc.as_ref() {
                             if !Arc::ptr_eq (lhc, cur_cell) {
                                 //tracing::debug! ("hover-changed .. cur: {:?} .. last: {:?}", &cur_cell.label, &lhc.label);
-                                self.afq_send (&lhc.on_hover_end);
-                                self.afq_send (&cur_cell.on_hover_start);
+                                self.iproc.inject_qbar_event (lhc.cell_id, HoverEnd);
+                                self.iproc.inject_qbar_event (cur_cell.cell_id, HoverStart);
                                 self.defocus();
                             } else {
                                 // i.e. we're hovering on the same cell as last frame
@@ -742,7 +705,7 @@ impl eframe::App for &QuickBar {
                             }
                         } else {
                             //tracing::debug! ("hover-start .. cur: {:?}", &cur_cell.label);
-                            self.afq_send (&cur_cell.on_hover_start);
+                            self.iproc.inject_qbar_event (cur_cell.cell_id, HoverStart);
                             self.defocus();
                         }
                         unsafe { hov_cell = Some (cur_cell.clone()) };
@@ -751,11 +714,11 @@ impl eframe::App for &QuickBar {
 
                     if cell.clicked() {
                         // (note that we expect focus to be already away as both press/rel do defocus calls)
-                        self.afq_send (&cur_cell.on_click);
+                        self.iproc.inject_qbar_event (cur_cell.cell_id, Click);
                     } else if cell.secondary_clicked() {
-                        self.afq_send (&cur_cell.on_rbtn_click);
+                        self.iproc.inject_qbar_event (cur_cell.cell_id, RbtnClick);
                     } else if cell.clicked_by(PointerButton::Middle) {
-                        self.afq_send (&cur_cell.on_mbtn_click);
+                        self.iproc.inject_qbar_event (cur_cell.cell_id, MbtnClick);
                     }
                 }
             }
@@ -773,18 +736,16 @@ impl eframe::App for &QuickBar {
             if cur_hc.is_none() {
                 if let Some (lhc) = last_hc {
                     //tracing::debug! ("hover-end .. last: {:?}", &lhc.label);
-                    self.afq_send (&lhc.on_hover_end);
+                    self.iproc.inject_qbar_event (lhc.cell_id, HoverEnd);
                 }
                 // since we hovered out of the widget, we should give up focus too (if we had it)
                 self.defocus();
             }
 
-            fn act_on <F> (qbar: &QuickBar, cell: Option<&Arc<ActionCell>>, action: F)
-                where F : for <'a> Fn (&'a ActionCell) -> &'a AF
-            {
+            fn act_on (qbar: &QuickBar, cell: Option<&Arc<ActionCell>>, qbar_ev_t: QbarCellEv_T) {
                 qbar.defocus();
                 if let Some (ac) = cell {
-                    qbar.afq_send (action (ac));
+                    qbar.iproc.inject_qbar_event (ac.cell_id, qbar_ev_t);
                 } else {
                     tracing::warn! ("~~ WARNING ~~ : Quickbar user action received, but no active ActionCell !!");
                 }
@@ -793,22 +754,22 @@ impl eframe::App for &QuickBar {
 
             // for any btn action, we want to immediately give focus back, and send up any applicable event
             if ui.input (|inp| inp.pointer.button_pressed (PointerButton::Primary)) {
-                act_on (self, cur_hc, |ac: &ActionCell| &ac.on_press);
+                act_on (self, cur_hc, Press);
             }
             if ui.input (|inp| inp.pointer.button_released (PointerButton::Primary)) {
-                act_on (self, cur_hc, |ac: &ActionCell| &ac.on_release);
+                act_on (self, cur_hc, Release);
             }
             if ui.input (|inp| inp.pointer.button_pressed (PointerButton::Secondary)) {
-                act_on (self, cur_hc, |ac: &ActionCell| &ac.on_rbtn_press);
+                act_on (self, cur_hc, RbtnPress);
             }
             if ui.input (|inp| inp.pointer.button_released (PointerButton::Secondary)) {
-                act_on (self, cur_hc, |ac: &ActionCell| &ac.on_rbtn_release);
+                act_on (self, cur_hc, RbtnRelease);
             }
             if ui.input (|inp| inp.pointer.button_pressed (PointerButton::Middle)) {
-                act_on (self, cur_hc, |ac: &ActionCell| &ac.on_mbtn_press);
+                act_on (self, cur_hc, MbtnPress);
             }
             if ui.input (|inp| inp.pointer.button_released (PointerButton::Middle)) {
-                act_on (self, cur_hc, |ac: &ActionCell| &ac.on_mbtn_release);
+                act_on (self, cur_hc, MbtnRelease);
             }
 
 
@@ -823,16 +784,16 @@ impl eframe::App for &QuickBar {
                 // tracing::debug! ("r_del:{:?} \t s_del:{:?}", ui.input (|inp| inp.raw_scroll_delta.y), ui.input (|inp| inp.scroll_delta.y))
                 // ^^ looks like on mine, raw comes out w 40 for one frame, smooth gets smeared across frames
                 match ui.input (|inp| inp.raw_scroll_delta.y .total_cmp (&0.0)) {
-                    Greater => self.afq_send (&chc.on_wheel_frwd),
-                    Less    => self.afq_send (&chc.on_wheel_bkwd),
+                    Greater => self.iproc.inject_qbar_event (chc.cell_id, WheelFrwd),
+                    Less    => self.iproc.inject_qbar_event (chc.cell_id, WheelBkwd),
                     Equal   => { },
                 };
             }
             // we'd typically ignore horiz wheel, but egui auto translates shift-vwheel to hwheel .. so we'll catch this too
             if ui.input (|inp| inp.raw_scroll_delta.x.abs() > 0.1) {
                 match ui.input (|inp| inp.raw_scroll_delta.x .total_cmp (&0.0)) {
-                    Greater => self.afq_send (&chc.on_hwheel_frwd),
-                    Less    => self.afq_send (&chc.on_hwheel_bkwd),
+                    Greater => self.iproc.inject_qbar_event (chc.cell_id, HWheelFrwd),
+                    Less    => self.iproc.inject_qbar_event (chc.cell_id, HWheelBkwd),
                     Equal   => { },
                 };
             }

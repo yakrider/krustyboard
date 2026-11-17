@@ -281,6 +281,15 @@ impl InputProcessor {
         };
         let _ = self.proc_input_event (event);
     }
+    pub fn inject_qbar_event (&self, cell: QbarCellId, qbar_ev_t: QbarCellEv_T) {
+        let event = Event {
+            stamp: 0,
+            injected: true,
+            extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
+            dat: ( EventDat::qbar_event { cell, qbar_ev_t } ),
+        };
+        let _ = self.proc_input_event (event);
+    }
 
 
     /// Common input events processor .. <br>
@@ -331,8 +340,12 @@ impl InputProcessor {
             // if its not in the combo-proc handled-keys whitelist, we should just let it pass through
             // (whitelist coz unknown apps (incl switche) send unknown keys for valid reasons, and they should passthrough)
             if !cm.check_if_handled_key (&key) { return EvProp_Continue }
-        } else {
-            // for non-key events (mouse btn/wheel/move), we want to allow combo proc only for those that have binding entries registered ..
+        }
+        else if let EventDat::qbar_event {..} = event.dat {
+            // qbar events are always combo-processed, so we just let it pass through to combo-proc
+        }
+        else {
+            // for non-key, non-qbar events (mouse btn/wheel/move), we want to allow combo proc only for those that have binding entries registered ..
             // .. and therefore have combo-proc directives specified in the binding .. this is 'friendlier' as w/o explicitly
             // .. configuring the bindings, btns etc wont auto get combo-searched in a potentially unpopulated table)
             // note that we're not rejecting injected events here, as looks like x1/x2 mbtns come as injected, (at least in MX mouse)

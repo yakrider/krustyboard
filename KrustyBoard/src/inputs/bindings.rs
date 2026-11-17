@@ -72,7 +72,8 @@ pub enum BindingsMapKey {
     key_ev_bmkt      ( KbdKey,       KbdEv_MapKey_T ),
     btn_ev_bmkt      ( MouseButton,  MouseBtnEv_T   ),
     wheel_ev_bmkt    ( MouseWheel,   MouseWheelEv_T ),
-    fsc_ev_bmkt      ( ComboHash,    FscEvent_T ),
+    qbar_ev_bmkt     ( QbarCellId,   QbarCellEv_T   ),
+    fsc_ev_bmkt      ( ComboHash,    FscEvent_T     ),
     fgnd_ev_bmkt,
     pointer_ev_bmkt,
     sys_ev_bmkt,
@@ -83,7 +84,8 @@ impl BindingsMapKey {
             key_event      { key,   key_ev_t,  .. }  => key_ev_bmkt      (key,   key_ev_t.into()),
             btn_event      { btn,   btn_ev_t,  .. }  => btn_ev_bmkt      (btn,   btn_ev_t),
             wheel_event    { wheel, delta, .. }      => wheel_ev_bmkt    (wheel, delta.into()),
-            fsc_event      { fsc, fsc_ev_t }         => fsc_ev_bmkt      (fsc,   fsc_ev_t),
+            qbar_event     { cell,  qbar_ev_t }      => qbar_ev_bmkt     (cell,  qbar_ev_t),
+            fsc_event      { fsc,   fsc_ev_t  }      => fsc_ev_bmkt      (fsc,   fsc_ev_t),
             fgnd_event     { .. }                    => fgnd_ev_bmkt,
             pointer_event  { .. }                    => pointer_ev_bmkt,
             sys_event      { .. }                    => sys_ev_bmkt,
@@ -107,6 +109,7 @@ impl std::fmt::Debug for BindingsMapKey {
             btn_ev_bmkt     (btn,   BtnUp)              => write! (f, "  Up  {btn:?}"),
             wheel_ev_bmkt   (wheel, WheelBackwards)     => write! (f, "Bkwd  {wheel:?}"),
             wheel_ev_bmkt   (wheel, WheelForwards)      => write! (f, " Fwd  {wheel:?}"),
+            qbar_ev_bmkt    (cell,  qbar_ev_t)          => write! (f, "{qbar_ev_t:?}  QC_{:?}", cell.0),
             fsc_ev_bmkt     (fsc,   fsc_ev_t)           => write! (f, "{fsc_ev_t:?}  {fsc:?}"),
             fgnd_ev_bmkt                                => write! (f, "Fgnd Changed"),
             pointer_ev_bmkt                             => write! (f, "Mouse Moved"),
@@ -145,6 +148,9 @@ impl Bindings {
     pub fn bind_wheel_event (&self, whl:MouseWheel, wheel_ev_t:MouseWheelEv_T, cbe:EvCbEntry) {
         self .borrow_mut() .insert ( wheel_ev_bmkt (whl, wheel_ev_t), cbe );
     }
+    pub fn bind_qbar_event (&self, cell:QbarCellId, qbar_ev_t:QbarCellEv_T, cbe:EvCbEntry) {
+        self .borrow_mut() .insert ( qbar_ev_bmkt (cell, qbar_ev_t), cbe );
+    }
     pub fn bind_fsc_event (&self, fsc:ComboHash, fsc_ev_t:FscEvent_T, cbe:EvCbEntry) {
         self .borrow_mut() .insert ( fsc_ev_bmkt (fsc, fsc_ev_t), cbe );
     }
@@ -164,6 +170,9 @@ impl Bindings {
     }
     pub fn unbind_wheel_event (&self, whl:MouseWheel, wheel_ev_t:MouseWheelEv_T) {
         self .borrow_mut() .remove ( & wheel_ev_bmkt (whl, wheel_ev_t) );
+    }
+    pub fn unbind_qbar_event (&self, cell:QbarCellId, qbar_ev_t:QbarCellEv_T) {
+        self .borrow_mut() .remove ( & qbar_ev_bmkt (cell, qbar_ev_t) );
     }
     pub fn unbind_fsc_event (&self, fsc:ComboHash, fsc_ev_t:FscEvent_T) {
         self .borrow_mut() .remove ( & fsc_ev_bmkt (fsc, fsc_ev_t) );

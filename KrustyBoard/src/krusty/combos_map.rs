@@ -6,7 +6,7 @@ use std::{thread, time::Duration};
 use atomic_refcell::AtomicRefCell;
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
-
+use tracing::{info, warn};
 use crate::*;
 
 
@@ -214,7 +214,7 @@ impl CombosMap {
                 let conds = cvs.iter().filter(|cv| cv.cond.is_some()).count();
                 let fscs = cvs.iter().filter(|cv| cv.is_fsc).count();
                 //note : same combos might be both tscs and cond .. i.e adding the ones above can be > cvs.len()
-                format! ("fsc: {:?}, tot: {:?}, cond: {:?}   {:?}", fscs, cvs.len(), conds, c)
+                format! ("fsc: {:?}, tot: {:?}, cond: {:?}   {:?}", fscs, cvs.len(), conds, ComboColorized(c))
             } ) .sorted() .for_each (|s| println!("{s}"));
             println! ("nTot = {:?}", self.combos_map.borrow().len());
 
@@ -224,12 +224,12 @@ impl CombosMap {
 
             println! ("\nwildcarded combos:");
             self.wildcard_combos.borrow() .values() .flatten()
-                .map (|(c,_cs)| format!("  {c:?}")) .sorted() .for_each (|s| println!("{s}"));
+                .map (|(c,_cs)| format!("  {:?}", ComboColorized(c))) .sorted() .for_each (|s| println!("{s}"));
 
             println! ("\nfirst-stroke-combo registrations:");
             self.combos_map .borrow() .iter()
                 .filter (|(_c,cvs)| cvs.iter().any(|cv| cv.is_fsc))
-                .map (|(c,_v)| format!("  {c:?}")) .sorted() .for_each (|s| println!("{s}"));
+                .map (|(c,_v)| format!("  {:?}", ComboColorized(c))) .sorted() .for_each (|s| println!("{s}"));
 
             self.info_print_simult_active_combos_check();
         } );
@@ -237,20 +237,20 @@ impl CombosMap {
 
     pub fn info_print_simult_active_combos_check (&'static self) {
         thread::spawn ( move || {
-            thread::sleep (Duration::from_millis(10));  // just to avoid printout garbling at startup
-            println! ("## total combos count: {:?}", self.combos_map.borrow().len());
-            println! ("## total combo-map-keys count: {:?}", self.combos_map.borrow().keys() .map (|c| c.bmk) .unique() .count());
-            println! ("## two-stroke combos count: {:?}", self.combos_map.borrow().keys() .filter (|c| !c.first_stroke.is_empty()) .count());
-            println! ("## combo-map-keys with wildcards: {:?}", self.wildcard_combos.borrow().len());
+            thread::sleep (Duration::from_millis(500));  // just to avoid printout garbling at startup
+            info! ("## total combos count: {:?}", self.combos_map.borrow().len());
+            info! ("## total combo-map-keys count: {:?}", self.combos_map.borrow().keys() .map (|c| c.bmk) .unique() .count());
+            info! ("## two-stroke combos count: {:?}", self.combos_map.borrow().keys() .filter (|c| !c.first_stroke.is_empty()) .count());
+            info! ("## combo-map-keys with wildcards: {:?}", self.wildcard_combos.borrow().len());
 
             let fscs_count = self.combos_map .borrow() .values() .filter (|cvs| cvs.iter().any (|cv| cv.is_fsc)) .count();
-            println! ("## first-stroke registrations: {fscs_count:?}");
+            info! ("## first-stroke registrations: {fscs_count:?}");
 
             let combos_w_mult_non_cond_cvs = self .combos_map .borrow() .iter() .map ( |(c,cvs)| {
                 (*c, cvs.iter() .filter (|cv| cv.cond.is_none() && !cv.is_fsc && !cv.dbl_tap) .count())
             } ) .filter (|(_,n)| *n > 1) .sorted_by_key (|(_,n)| *n) .collect_vec();
-            println! ("## combos with multiple non-cond non-dbl-tap combo value entries each: {:?}", combos_w_mult_non_cond_cvs.len());
-            combos_w_mult_non_cond_cvs .iter() .for_each (|(c,n)| println!("  n={n:?} : {c:?}"));
+            info! ("## combos with multiple non-cond non-dbl-tap combo value entries each: {:?}", combos_w_mult_non_cond_cvs.len());
+            combos_w_mult_non_cond_cvs .iter() .for_each (|(c,n)| warn!("  n={n:?} : {c:?}"));
         } );
     }
 
@@ -303,6 +303,9 @@ impl CombosMap {
 
             EventDat::sys_event {..} => None,
             // ^^ SysEvents like suspend/resume etc should also typically get handled at bindings level
+
+            EventDat::qbar_event {..} => None,
+            // ^^ qbar cell interactions are combo-only, but either way no fallbacks for them
         }
     }
 
@@ -421,7 +424,7 @@ impl CombosMap {
         proc_res
     }
 
-    // Combo matching rules (w/ or w/o wilcards) :
+    // Combo matching rules (w/ or w/o wildcards) :
     // - First we try to directly match the combo into the combos-map table
     // - Next we'll try to match wildcard combos (for the same fsc state .. i.e [sticky, latched, no-fsc])
     // - Note that under any fsc category, wildcard-combos can run even after direct-match combos have been matched and ran

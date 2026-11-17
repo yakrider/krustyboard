@@ -1234,8 +1234,9 @@ fn setup_win_key_combos (k:KR) {
 
     // since msE is often used in first-stroke-combos etc, we'll ensure held win-ee etc dont spam piles of explorer windows
     k.cm .add_combo ( cg().k(E).no_rpt().m(lwin    ).s(msE_dbl),  ag().af (no_action()) );
-    k.cm .add_combo ( cg().k(E).no_rpt().m(lwin_dbl).s(msE    ),  ag().af (no_action()) .mkg_w() );
-    k.cm .add_combo ( cg().k(E).no_rpt().m(lwin_dbl).s(msE_dbl),  ag().af (no_action()) .mkg_w() );
+    //k.cm .add_combo ( cg().k(E).no_rpt().m(lwin_dbl).s(msE    ),  ag().af (no_action()) .mkg_w() );
+    //k.cm .add_combo ( cg().k(E).no_rpt().m(lwin_dbl).s(msE_dbl),  ag().af (no_action()) .mkg_w() );
+    // ^^ dbl-win-E versions though, we've set those to send actual win-E, so commenting those out
 
     // we'll disable win-d too, as we never use that show/hide desktop and it's disruptive
     k.cm .add_combo ( cg().k(D).m(lwin).s(msD),      ag().af (no_action()) );
@@ -2940,8 +2941,12 @@ fn setup_quick_bar (k:KR) {
     k.cm .add_combo ( cg().whl().bkwd().fsc(fsc),  ag().whl().bkwd().mkg_nw() );
     k.cm .add_combo ( cg().whl().frwd().fsc(fsc),  ag().whl().frwd().mkg_nw() );
 
-    // and now lets populate the qbar with our action-grid
-    k.qbar .set_grid_provider_builder ( Box::new (qbar_grid::grid_provider_builder) );
+    // and now lets setup the bar itself .. (builds cells, sets up combos, registers grid-setup and get-grid fns etc)
+    qbar_grid::setup_qbar_grid (k);
+
+    // Note that we wont try to bind for any qbar events .. that'd be unamanageable given the [cells * events] matrix anyway
+    // .. instead, they just get passed through to combo-proc at input processing itself w/o checking for binding
+    // (now in theory, if we really wanted to bind to some specific qbar event, we could still do that here)
 
     // and finally, we'll also set-up an action to update qbar on fgnd change events (pushed by win-events listener)
     // (note that combos dont make sense there, so just direct bindings .. meaning gotta be combined to one if need be))
@@ -3167,8 +3172,9 @@ pub fn setup_krusty_board (k:KR) {
     // finally we can start binding key maps .. first the specialized handling for mode-state trigger keys
     k.ks.mode_states.bind_mode_keys_actions(k);
 
+    //k.cm.info_print_simult_active_combos_check();
     k.cm.debug_print_combos_map();
-    k.cm.info_print_simult_active_combos_check();
+    // ^^ debug print also prints out the info at the end
 
 
 

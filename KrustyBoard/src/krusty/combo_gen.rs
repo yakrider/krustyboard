@@ -6,7 +6,7 @@ use crate::*;
 
 /*
 ComboGen API Type-State machinery notes:
-    - ComboGen has states for combo-gen-[w-key, w-mbtn, w-wheel] ...
+    - ComboGen has states for combo-gen-[w-key, w-mbtn, w-wheel, w-qcell] ...
     - we'd like the defaults on combo-gen to be press etc and directly buildable, but also have it be modifiable to rel etc before we build
     - this overlapping distribution of methods is best served by having groups of methods in traits that we impl for the states
     - and hence, we'll impl them as parameterized generic type-states
@@ -17,6 +17,7 @@ ComboGen API Type-State machinery notes:
 #[derive (Debug, Clone)] pub struct ComboGenSt_Key      { key  : Key,         action : KbdEv_MapKey_T }
 #[derive (Debug, Clone)] pub struct ComboGenSt_MouseBtn { mbtn : MouseButton, action : MouseBtnEv_T }
 #[derive (Debug, Clone)] pub struct ComboGenSt_Wheel    { whl  : MouseWheel,  action : MouseWheelEv_T }
+#[derive (Debug, Clone)] pub struct ComboGenSt_QbarCell { cell : QbarCellId,  action : QbarCellEv_T }
 
 #[derive (Debug, Clone)] pub struct ComboGenSt_Inited   { pub bmk : BindingsMapKey }
 // ^^ The inited state holds the combo-maps-key .. the same structure as we would have as key in input bindings map
@@ -29,6 +30,7 @@ impl ComboGenSt for ComboGenSt_Init {}
 impl ComboGenSt for ComboGenSt_Key {}
 impl ComboGenSt for ComboGenSt_MouseBtn {}
 impl ComboGenSt for ComboGenSt_Wheel {}
+impl ComboGenSt for ComboGenSt_QbarCell {}
 impl ComboGenSt for ComboGenSt_Inited {}
 
 
@@ -37,6 +39,7 @@ pub trait ComboGenable {}
 impl ComboGenable for ComboGenSt_Key {}
 impl ComboGenable for ComboGenSt_MouseBtn {}
 impl ComboGenable for ComboGenSt_Wheel {}
+impl ComboGenable for ComboGenSt_QbarCell {}
 impl ComboGenable for ComboGenSt_Inited {}
 
 
@@ -141,6 +144,11 @@ impl ComboGen <ComboGenSt_Init> {
         let st = ComboGenSt_Wheel { whl: MouseWheel::HorizontalWheel, action: MouseWheelEv_T::WheelBackwards };
         ComboGen { dat: self.dat, st }
     }
+    /// Create ComboGen around a qbar-cell (an action must be specified with .ev() to complete the combo)
+    pub fn qc (self, cell:QbarCellId) -> ComboGen <ComboGenSt_QbarCell> {
+        let st = ComboGenSt_QbarCell { cell, action: QbarCellEv_T::Click };
+        ComboGen { dat: self.dat, st }
+    }
 }
 
 
@@ -206,7 +214,6 @@ impl <S> ComboGen<S>
         self.dat.first_stroke = fsc;
         self
     }
-
 
     /// Disable consuming mod-key key-downs for this combo. <br>
     /// (The default is to consume (i.e. do masking when releasing modkey) any modkey kdn on registered combos)
@@ -274,6 +281,19 @@ impl ComboGen <ComboGenSt_Wheel> {
     }
 }
 
+
+/// methods specific to generating ComboGen for quick-bar-cell actions
+impl ComboGen <ComboGenSt_QbarCell> {
+    /// Specify the quick-bar cell event that triggers this combo
+    pub fn ev (mut self, qbar_ev_t:QbarCellEv_T) -> Self {
+        self.st.action = qbar_ev_t;
+        self
+    }
+}
+
+
+
+
 /// methods specific to the fully Inited ComboGen
 impl ComboGen <ComboGenSt_Inited> {
     /// get the Bindings-Maps-Key (bmk)
@@ -303,6 +323,12 @@ impl From <ComboGen <ComboGenSt_MouseBtn>> for CG {
 impl From <ComboGen <ComboGenSt_Wheel>> for CG {
     fn from (cg : ComboGen <ComboGenSt_Wheel>) -> Self {
         let bmk = BindingsMapKey::wheel_ev_bmkt (cg.st.whl, cg.st.action);
+        ComboGen { dat: cg.dat, st: ComboGenSt_Inited {bmk} }
+    }
+}
+impl From <ComboGen <ComboGenSt_QbarCell>> for CG {
+    fn from (cg : ComboGen <ComboGenSt_QbarCell>) -> Self {
+        let bmk = BindingsMapKey::qbar_ev_bmkt (cg.st.cell, cg.st.action);
         ComboGen { dat: cg.dat, st: ComboGenSt_Inited {bmk} }
     }
 }

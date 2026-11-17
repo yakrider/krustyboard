@@ -225,7 +225,7 @@ impl Config {
             let console_subscriber = tracing_subscriber::fmt::Layer::new()
                 .with_ansi(true) .with_timer(timer.clone())
                 .with_writer ( io::stderr.with_min_level(Level::WARN) .or_else(io::stdout) )
-                .with_filter (LevelFilter::WARN);
+                .with_filter (LevelFilter::INFO);
                 // note ^^ : an unfiltered console layer would make the combined max-level-hint indeterminate
                 // .. which could disable static level filtering at runtime
 

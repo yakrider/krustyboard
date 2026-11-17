@@ -381,30 +381,38 @@ impl Combo {
 
 
 
+pub struct ComboColorized<'a> (pub &'a Combo);
 
-impl std::fmt::Debug for Combo {
+impl std::fmt::Debug for ComboColorized<'_> {
     fn fmt (&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use colored::*;
-        const bits_chars: &str = "CAčSWAčSWEDFRQ1234CAčSWAčSWEDFRQ1234";
+        //const bcs_U: &str = "CAčSWAčSWEDFRQ1234CAčSWAčSWEDFRQ1234";
+        const bcs_U: &str = "CACSWACSWEDFRQOTTFCACSWACSWEDFRQOTTF";
+        const bcs_L: &str = "cacswacswedfrqottfcacswacswedfrqottf";
         fn bits_str (bits:u64) -> String {
             format! ("{bits:064b}") .chars().rev()
-                .zip (bits_chars.chars())
-                .enumerate() .map ( |(i,(b,bc))| {
-                    let c = if b=='1' {bc.to_string().yellow()} else {bc.to_string().dimmed()};
+                .zip (bcs_U.chars()) .zip (bcs_L.chars())
+                .enumerate() .map ( |(i,((b,bcu),bcl))| {
+                    let c = if b=='1' {bcu.to_string().yellow()} else {bcl.to_string().dimmed()};
                     let sp = if i==0 || i==4 || i==8 || i==12 || i==17 || i==18 || i==22 || i==26 || i==30 {"."} else {""};
                     c.to_string() + &sp.dimmed().to_string()
                 } ) .collect::<String>()
         }
-        let mask_str = if self.wc_mask_bits != u64::MAX {
-            bits_str (self.wc_mask_bits ^ u64::MAX)
+        let mask_str = if self.0.wc_mask_bits != u64::MAX {
+            bits_str (self.0.wc_mask_bits ^ u64::MAX)
         } else { "".into() };
 
-        let states_str = bits_str (self.states_bits);
-        let bmk = format! ("{:?}", &self.bmk).magenta();
-        let fsc = format! ("{:X}", &self.first_stroke.0);
+        let states_str = bits_str (self.0.states_bits);
+        let bmk = format! ("{:?}", &self.0.bmk).magenta();
+        let fsc = format! ("{:X}", &self.0.first_stroke.0);
         let fsc = if fsc.len() > 1 { fsc } else { "".into() };
 
         write! ( f, "{:20}  {}  {}  {}", bmk, states_str.trim(), mask_str.trim(), fsc.green() )
     }
 }
-
+impl std::fmt::Debug for Combo {
+    fn fmt (&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let colorized = format! ("{:?}", ComboColorized(self));
+        write! (f, "{}", strip_ansi_escapes::strip_str (&colorized))
+    }
+}
