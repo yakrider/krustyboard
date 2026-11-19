@@ -278,7 +278,7 @@ fn setup_unstick_all  (k:KR) {
     // we want to set up a combo to unstick-all in case we get into weird states due to other hooks stealing/suppressing key events etc
     // note that since we want the combo to be active even in presence of 'stuck' combo keys etc, we want to define that w global wildcards
     // caps-caps-Insert -> unstick-all
-    let clear = Arc::new (move || k.ks.unstick_all());
+    let clear = spawned_action (move || k.ks.unstick_all());
     k.cm .add_combo ( cg().k(Insert).m(caps_dbl).wcma().wcsa(),  ag().af(clear) );      // caps-caps-Insert -> unstick-all
 
     // caps-caps-F12 -> suspend  .. (F12 typically has 'End' as oem Fn overload, next to Insert)
@@ -1245,12 +1245,13 @@ fn setup_win_key_combos (k:KR) {
     // win-i should start irfanview
     k.cm .add_combo ( cg().k(I).no_rpt().m(lwin),  ag().af(action(start_irfanview)) );
 
-    // given muscle memory confusions, we'll just use both win-n, caps-win-n for incognito browser, and win-m (next to n) for regular
+    // win-n for incognito browser, and win-m (next to n) for regular
     k.cm .add_combo ( cg().k(N).no_rpt().m(lwin),          ag().af (action (start_chrome_incognito)) );
     k.cm .add_combo ( cg().k(N).no_rpt().m(lwin).m(caps),  ag().af (action (start_chrome_incognito)) );
     k.cm .add_combo ( cg().k(M).no_rpt().m(lwin),          ag().af (action (start_chrome)) );
 
-    // we still sometimes want to start firefox separately .. so we'll add shortcuts for those too
+    // win-caps-n or win-caps-f-n for firefox
+    k.cm .add_combo ( cg().k(N).no_rpt().m(lwin).m(caps),         ag().af (action (start_firefox_incognito)) );
     k.cm .add_combo ( cg().k(N).no_rpt().m(lwin).m(caps).s(msF),  ag().af (action (start_firefox_incognito)) );
 
     // win-caps-b for bard .. hah we'll see
@@ -2031,14 +2032,15 @@ fn setup_caps_tab_sfsc (k:KR) {
     // opus doesnt seem to have a way to disable ctrl-tab popup, so we'll swap that to regular tab-nav
     // plus, chrome etc can use similar direct tab nav w mouse support .. hence this grouping (vs separately for IDE)
 
-    // fscs : caps-tab or ctrl-tab or caps-ctrl-tab
+    // fscs : caps-tab or ctrl-tab or caps-e-tab .. but only for non-popup group .. (aka similar to when caps-e-wheel works)
     let fsc = FSC::CapsTabs.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab) .c(tabs_popup_not_fgnd()) .m(caps) );
+    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab) .m(caps)        .c(tabs_popup_not_fgnd()) );
+    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab) .m(caps).s(msE) .c(tabs_popup_not_fgnd()) );
 
     let tab_nav_right = ag().k(PageDown).m(ctrl);
     let tab_nav_left  = ag().k(PageUp  ).m(ctrl);
 
-    // in addition to just registering the fsc action, we also want the Tab to actually send the action out
+    // in addition to just registering the fsc action, we also want the Tab to actually send the action out (except for caps-e mode)
     //let af_caps_tab : AF = Arc::new (move || { k.ks.mod_keys.lctrl.ensure_active(); Tab.press_release(); } );
     k.cm .add_combo ( cg().k(Tab).m(caps)           .c(tabs_popup_not_fgnd()),     tab_nav_right.clone() );
     k.cm .add_combo ( cg().k(Tab).m(caps).m(shift)  .c(tabs_popup_not_fgnd()),     tab_nav_left .clone() );

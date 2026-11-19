@@ -180,10 +180,7 @@ pub struct ModKeys {
 
 /// private utility fn to offload computation to the input-processor af-queue
 fn afq_send (action : EvCbFn_QueuedProc_T) {
-    if let Err(_err) = InputProcessor::instance().input_af_queue.send(action) {
-        // meh, if we cant send it, the queue itself is fubared, oh well
-        tracing::warn! ("error trying to send to input-processor af queue !!")
-    }
+    InputProcessor::instance().afq_send(action);
 }
 
 

@@ -416,7 +416,7 @@ impl KrustyState {
         fn k (k:Key) -> char { b(key_is_down_async(k)) }
 
         let mks = self.mod_keys.ordered_unif_modkeys() .iter() .map (|m| format! (
-            "{:?}[d{}a{}m{}c{}db{}ph{}]", m.mk,
+            "{:?}[d{}a{}m{}c{}db{}os{}]", m.mk,
             f(&m.down), f(&m.active), f(&m.mngd_active), f(&m.consumed), f(&m.dbl_tap), k(m.mk.key())
         ) ) .collect::<Vec<_>>() .join (" ");
 
@@ -431,13 +431,14 @@ impl KrustyState {
 
         let fgnd = WinEventsListener::instance() .fgnd_info .read() .map (|f| f.exe.clone()) .unwrap_or_default();
 
-        // note that 'o' is the OS async state, which for the keys we suppress at the hook (caps/ralt) is not meaningful
-        let lgnd = "(dn,actv,mngd,cnsmd,dbl,phys,pend)";
+        let afq_snap = InputProcessor::instance() .af_queue_snapshot();
+
+        let lgnd = "(dn,actv,mngd,cnsmd,dbl,os,pend)";
         format! (
-            "{lgnd} caps[d{}db{}ph{}] | {} | modes: {} | mouse: {} | sfsc:{:?} lfsc:{:?} | rbtn-scroll:{} | fgnd:{}",
+            "{lgnd} caps[d{}db{}os{}] | {} | modes: {} | mouse: {} | sfsc:{:?} lfsc:{:?} | rbtn-scroll:{} | fgnd:{} | {}",
             f(&self.mod_keys.caps.down), f(&self.mod_keys.caps.dbl_tap), k(Key::CapsLock),
             mks, mss, mbs, self.sticky_first_stroke.get(), self.latching_first_stroke.get(),
-            self.in_right_btn_scroll_state.is_set(), fgnd,
+            self.in_right_btn_scroll_state.is_set(), fgnd, afq_snap,
         )
     }
 
@@ -446,9 +447,8 @@ impl KrustyState {
     pub fn suspend_krusty (&'static self) {
         tracing::warn! ("[SUSPEND_KRUSTY] triggered !!");
         let iproc = InputProcessor::instance();
-        if iproc.are_hooks_set() {
-            iproc.stop_input_processing();
-        }
+        if !iproc.are_hooks_set() { return }
+        iproc.stop_input_processing();
         update_tray__krusty_suspend_state(true);
         Cursors::instance().apply_sys();
     }

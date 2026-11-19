@@ -5,7 +5,7 @@ cargo-features = ["codegen-backend"]
 
 [package]
 name = "krustyboard"
-version = "1.4.6"
+version = "1.5.1"
 authors = ["yakrider <yakrider@gmail.com>"]
 description = "Keyboard Remapping to support layer-2 and layer-3 functionality."
 documentation = "https://docs.rs/krustyboard"

@@ -15,10 +15,6 @@ use QbarCellEv_T::*;
 static ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets");
 
 
-// we'll track pointer hover state over qbar media-cell to dynamically update its icons
-static MEDIA_HOVERED : LazyLock <Flag> = LazyLock::new (Flag::default);
-
-
 struct Icons {
     _private : (),
     bright     : Option <Icon>,
@@ -78,7 +74,7 @@ enum Cell_T {
     Empty,
     Media,
     Switche,
-    SwitcheBlind,
+    SwitcheBl,
     Tabs,
     TabsBlind,
     Brightness,
@@ -90,12 +86,8 @@ enum Cell_T {
     ImageDark,
     TvYToggle,
 }
-
-impl Cell_T {
-    /// we'll derive ids from enum ordering, but leave the first slot for invalid/'none'
-    fn id (self) -> QbarCellId {
-        QbarCellId::wrapped (self as u32 + 1)
-    }
+impl From <Cell_T> for QbarCellId {
+    fn from (c: Cell_T) -> Self { QbarCellId (c as u32) }
 }
 
 
@@ -115,70 +107,51 @@ pub fn setup_qbar_grid (k:KR) {
     k.qbar.register_grid_setup_fn (Box::new (grid_setup_fn));
 
 
-    // now, setting up the combos for qbar cell actions only needs the id, so we could do that before even making the cells!
-    // (the enum matching construction is simply to have the compiler guard for exhaustiveness)
-    Cell_T::iter() .for_each (|c| match c {
-        Empty        => {},
-        Media        => setup_combos__media         (c.id(), k),
-        Switche      => setup_combos__switche       (c.id(), k),
-        SwitcheBlind => setup_combos__switche_blind (c.id(), k),
-        Tabs         => setup_combos__tabs          (c.id(), k),
-        TabsBlind    => setup_combos__tabs_blind    (c.id(), k),
-        Brightness   => setup_combos__brightness    (c.id(), k),
-        Arrows       => setup_combos__arrows        (c.id(), k),
-        Refresh      => setup_combos__refresh       (c.id(), k),
-        MinBack      => setup_combos__min_back      (c.id(), k),
-        Diff         => setup_combos__diff          (c.id(), k),
-        PageDark     => setup_combos__page_dark     (c.id(), k),
-        ImageDark    => setup_combos__image_dark    (c.id(), k),
-        TvYToggle    => setup_combos__tv_y_toggle   (c.id(), k),
-    } );
-
-
     // now lets set up some helper fns to build our cells and grids
-    fn cell (c: Cell_T,  label: Option<Label>, icon_fn: Option<IconFn>, indicator: Option<IndicatorFn>) -> Arc <ActionCell> {
-        Arc::new ( ActionCell { cell_id : c.id(), label, icon_fn, indicator } )
-    }
-    fn icon_fn (sel: impl Fn (&Icons) -> &Option <Icon> + Send + Sync + 'static) -> IconFn {
-        Arc::new (move || {
-            let icons = ICONS .get() .expect ("icons are loaded at egui start, and only accessed at render time");
-            (sel)(icons) .as_ref()
+    type CMB_FN = fn(Cell_T, KR);   // the combo setup fn
+    let cell = |c: Cell_T, cmb_fn:CMB_FN,  label: Option<Label>, icon_fn: Option<IconFn>, indicator: Option<IndicatorFn>| {
+        cmb_fn (c, k);
+        Arc::new ( ActionCell { cell_id : c.into(), label, icon_fn, indicator } )
+    };
+    fn icf (sel: impl Fn (&Icons) -> &Option <Icon> + Send + Sync + 'static) -> IconFn {
+        Arc::new (move |_| {
+            let icons = ICONS .get() .expect ("Icons not loaded .. an icon loading grid setup fn should be registered at qbar startup");
+            sel (icons) .as_ref()
         })
     }
-    fn label (l: &str) -> Option<Label> { Some (Label::new (l)) }
+    fn l (label: &str) -> Option<Label> { Some (Label::new (label)) }
 
     // media cell's icon is dynamic based on modkey and hovering states
-    let media_cell_icon_fn = || icon_fn ( |icons| {
-        match (MEDIA_HOVERED.is_set(), k.ks.mod_keys.caps.down.is_set(), k.ks.mod_keys.some_shift_down()) {
+    let media_icf = || Arc::new ( move |hovered| {
+        let icons = ICONS.get().unwrap();
+        match (hovered, k.ks.mod_keys.caps.down.is_set(), k.ks.mod_keys.some_shift_down()) {
             (true, true, false) => &icons.tracks,
             (true,    _,  true) => &icons.scrub,
             (   _,    _,     _) => &icons.volume,
-        }
+        } .as_ref()
     } );
 
     // for the brightness cell, we have indicator for when a krusty dimming overlay is active
-    let br_cell_indc_fn = || Arc::new (|| k.overlay.is_active());
+    let br_idf = || Arc::new (|| k.overlay.is_active());
 
     // now we'll construct all the cells
     let cells : HashMap <Cell_T, Arc<ActionCell>> = {
-        Cell_T::iter() .map (|c|
-            (c, match c {
-                Empty        => cell (c, None, None, None),
-                Media        => cell (c, label ("Media"        ),  Some (media_cell_icon_fn()       ),  None),
-                Switche      => cell (c, label ("Switche"      ),  Some (icon_fn (|i| &i.switche   )),  None),
-                SwitcheBlind => cell (c, label ("Switche Blind"),  Some (icon_fn (|i| &i.sw_blind  )),  None),
-                Tabs         => cell (c, label ("Tabs"         ),  Some (icon_fn (|i| &i.tabs      )),  None),
-                TabsBlind    => cell (c, label ("Tabs Blind"   ),  Some (icon_fn (|i| &i.tabs_blind)),  None),
-                Brightness   => cell (c, label ("Brightness"   ),  Some (icon_fn (|i| &i.bright    )),  Some (br_cell_indc_fn())),
-                Arrows       => cell (c, label ("Arrows"       ),  Some (icon_fn (|i| &i.arrows    )),  None),
-                Refresh      => cell (c, label ("Refresh"      ),  Some (icon_fn (|i| &i.refresh   )),  None),
-                MinBack      => cell (c, label ("MinBack"      ),  Some (icon_fn (|i| &i.min_back  )),  None),
-                Diff         => cell (c, label ("Diff"         ),  Some (icon_fn (|i| &i.diff      )),  None),
-                PageDark     => cell (c, label ("Page Dark"    ),  Some (icon_fn (|i| &i.darken_pg )),  None),
-                ImageDark    => cell (c, label ("Image Dark"   ),  Some (icon_fn (|i| &i.darken_im )),  None),
-                TvYToggle    => cell (c, Some (Label::new ("%").sz (18)),  None,  None),
-            } )
-        ) .collect()
+        Cell_T::iter() .map (|c| (c, match c {
+            Empty      => cell (c, |_,_| {}, None, None, None),
+            Media      => cell (c, cmb_media,       l("Media"     ),  Some (media_icf()            ),  None),
+            Switche    => cell (c, cmb_switche,     l("Switche"   ),  Some (icf (|i| &i.switche   )),  None),
+            SwitcheBl  => cell (c, cmb_switche_bl,  l("Switche Bl"),  Some (icf (|i| &i.sw_blind  )),  None),
+            Tabs       => cell (c, cmb_tabs,        l("Tabs"      ),  Some (icf (|i| &i.tabs      )),  None),
+            TabsBlind  => cell (c, cmb_tabs_bl,     l("Tabs Bl"   ),  Some (icf (|i| &i.tabs_blind)),  None),
+            Brightness => cell (c, cmb_brightness,  l("Brightness"),  Some (icf (|i| &i.bright    )),  Some (br_idf())),
+            Arrows     => cell (c, cmb_arrows,      l("Arrows"    ),  Some (icf (|i| &i.arrows    )),  None),
+            Refresh    => cell (c, cmb_refresh,     l("Refresh"   ),  Some (icf (|i| &i.refresh   )),  None),
+            MinBack    => cell (c, cmb_min_back,    l("MinBack"   ),  Some (icf (|i| &i.min_back  )),  None),
+            Diff       => cell (c, cmb_diff,        l("Diff"      ),  Some (icf (|i| &i.diff      )),  None),
+            PageDark   => cell (c, cmb_page_dark,   l("Page Dark" ),  Some (icf (|i| &i.darken_pg )),  None),
+            ImageDark  => cell (c, cmb_image_dark,  l("Image Dark"),  Some (icf (|i| &i.darken_im )),  None),
+            TvYToggle  => cell (c, cmb_tv_y_tog,  Some (Label::new ("%").sz (18)),  None,  None),
+        } ) ) .collect()
     };
 
 
@@ -212,9 +185,9 @@ pub fn setup_qbar_grid (k:KR) {
     // general use grid
     let base = build_action_grid ( "base",
         vec! (
-            vec! ( c(Switche),   c(SwitcheBlind),  c(Brightness) ),
-            vec! ( c(TabsBlind), c(Tabs),          c(Media)      ),
-            vec! ( c(Arrows),    c(Empty),         c(MinBack)    ),
+            vec! ( c(Switche),    c(SwitcheBl),  c(Brightness) ),
+            vec! ( c(TabsBlind),  c(Tabs),       c(Media)      ),
+            vec! ( c(Arrows),     c(Empty),      c(MinBack)    ),
         ),
         default_pos.clone()
     );
@@ -222,9 +195,9 @@ pub fn setup_qbar_grid (k:KR) {
     // ide specific
     let ide = build_action_grid ( "ide",
         vec! (
-            vec! ( c(Switche),   c(SwitcheBlind),  c(Brightness) ),
-            vec! ( c(TabsBlind), c(Tabs),          c(Media)      ),
-            vec! ( c(Arrows),    c(Diff),          c(MinBack)    ),
+            vec! ( c(Switche),    c(SwitcheBl),  c(Brightness) ),
+            vec! ( c(TabsBlind),  c(Tabs),       c(Media)      ),
+            vec! ( c(Arrows),     c(Diff),       c(MinBack)    ),
         ),
         // ^^ we'll set IDE qbar-grid positioning to be remembered separately
         Arc::new ( PointAtomic::new (start_pos) )
@@ -233,9 +206,9 @@ pub fn setup_qbar_grid (k:KR) {
     // browser specific
     let web = build_action_grid ( "web",
         vec! (
-            vec! ( c(Switche),    c(SwitcheBlind),  c(Brightness) ),
-            vec! ( c(TabsBlind),  c(Refresh),       c(Media)      ),
-            vec! ( c(PageDark),   c(ImageDark),     c(MinBack)    ),
+            vec! ( c(Switche),    c(SwitcheBl),  c(Brightness) ),
+            vec! ( c(TabsBlind),  c(Refresh),    c(Media)      ),
+            vec! ( c(PageDark),   c(ImageDark),  c(MinBack)    ),
         ),
         default_pos.clone()
     );
@@ -243,24 +216,19 @@ pub fn setup_qbar_grid (k:KR) {
     // TradingView
     let trading_view = build_action_grid ( "TradingView",
         vec! (
-            vec! ( c(Switche),   c(SwitcheBlind),  c(Brightness) ),
-            vec! ( c(TabsBlind), c(TvYToggle),     c(Media)      ),
-            vec! ( c(PageDark),  c(ImageDark),     c(MinBack)    ),
+            vec! ( c(Switche),    c(SwitcheBl),  c(Brightness) ),
+            vec! ( c(TabsBlind),  c(TvYToggle),  c(Media)      ),
+            vec! ( c(PageDark),   c(ImageDark),  c(MinBack)    ),
         ),
         Arc::new ( PointAtomic::new ( Point { x: 2500, y: 4 } ) )
     );
 
 
     // finally we can build the runtime get-grid fn itself
-    let wel = WinEventsListener::instance();
-    //
-    let last_grid = Mutex::new(base.clone());
-    // ^^ we'll maintain a 'cur-grid' so we can impl 'ignore' aka keep cur grid for some fgnds like switche
-    //
-    let get_grid_fn : GetGridFn = Box::new ( move || {
+    let get_grid_fn : GetGridFn = Box::new ( move |last_grid| {
         use ExeGroups::*;
 
-        let fi = wel .fgnd_info .read().unwrap();
+        let fi = k.wel .fgnd_info .read().unwrap();
 
         // Lets filter out common windows classes .. menus, dialogs, task-switcher, icon-titles
         // .. ^^ naah its pointless for now .. but we'll keep it commented in case comes in handy later
@@ -274,7 +242,6 @@ pub fn setup_qbar_grid (k:KR) {
 
         // but first lets cover cases that need title lookup
         if exe_grp == Browser && fi.title.contains("TradingView") {
-            *last_grid.lock().unwrap() = trading_view.clone();
             return trading_view.clone()
         }
 
@@ -282,14 +249,12 @@ pub fn setup_qbar_grid (k:KR) {
         // Note that for cases we want to make no changes to grid (e.g. switche or gamgee), we'll return the currently active grid itself
         // .. for Switche, we want to avoid its auto-hide from triggering due to qbar fgnd changes
         // .. for gamgee, the btnd wont work well (esp the hide btn) if last fgnd has qbar on, but general qbar is off .. oh well
-        let mut lg = last_grid .lock().unwrap();
         let next_grid = match ExeGroups::check (fi.exe.as_str()) {
-            Switche | Gamgee | Dusky | Krusty => &*lg,
+            Switche | Gamgee | Dusky | Krusty => last_grid.as_ref().unwrap_or(&base),
             Browser => &web,
             IDE     => &ide,
             _       => &base,
         }.clone();
-        *lg = next_grid.clone();
         next_grid
 
     } );
@@ -323,13 +288,12 @@ fn shortkeys_two_stroke_combo (s1k:Key, s2k:Key) -> AF {
 
 
 /// __** Volume, Mute, .. w/Caps Tracks Play, Pause, Next, Prev, .. w/Shift Skip Fwd/Bkwd **__
-fn setup_combos__media (media: QbarCellId, k:KR) {
+fn cmb_media (media: Cell_T, k:KR) {
     let ks = k.ks;
 
-    // mouse click can do volume up/down, or play-pause (with caps/shift)
+    // mouse click can do volume up/down, or play-pause (with caps)
     k.cm .add_combo ( cg().qc(media).ev(Press),           ag().k(VolumeMute) );                     // volume mute
     k.cm .add_combo ( cg().qc(media).ev(Press).m(caps),   ag().k(VolumeUp).m(lctrl).m(lshift) );    // play-pause
-    k.cm .add_combo ( cg().qc(media).ev(Press).m(shift),  ag().k(VolumeUp).m(lctrl).m(lshift) );    // play-pause
 
     // right click can do media next, or with caps/shift can do media prev
     k.cm .add_combo ( cg().qc(media).ev(RbtnPress),           ag().af(media_next_action (ks,  true)) );  // next-track
@@ -337,6 +301,7 @@ fn setup_combos__media (media: QbarCellId, k:KR) {
     k.cm .add_combo ( cg().qc(media).ev(RbtnPress).m(shift),  ag().af(media_next_action (ks, false)) );  // prev-track
 
     // for use w/ rbtn-pressed invocation, at least for next track, we'll overload just on click too
+    k.cm .add_combo ( cg().qc(media).ev(Press).m(shift),           ag().af(media_next_action (ks, true)) );  // next-track
     k.cm .add_combo ( cg().qc(media).ev(Press).m(caps).m(shift),   ag().af(media_next_action (ks, true)) );  // next-track
     // (note that this lines up with caps-shift-wheel below for next/prev track)
 
@@ -359,17 +324,13 @@ fn setup_combos__media (media: QbarCellId, k:KR) {
     k.cm .add_combo ( cg().qc(media).ev(HWheelBkwd).m(caps).m(lshift),   ag().af (media_next_action (ks,  true)) );  // next-track
     k.cm .add_combo ( cg().qc(media).ev(HWheelFrwd).m(caps).m(lshift),   ag().af (media_next_action (ks, false)) );  // prev-track
 
-
-    // hover sets the flag that the render-time icon_fn checks for its caps/shift icon switching
-    k.cm .add_combo ( cg().qc(media).ev(HoverStart).wcma(),  ag().af (Arc::new (|| MEDIA_HOVERED.set()  )) );
-    k.cm .add_combo ( cg().qc(media).ev(HoverEnd  ).wcma(),  ag().af (Arc::new (|| MEDIA_HOVERED.clear())) );
 }
 
 
 
 
 /// __** Switche Task Switching **__
-fn setup_combos__switche (switche: QbarCellId, k:KR) {
+fn cmb_switche (switche: Cell_T, k:KR) {
     let ks = k.ks;
 
     let sw_wh_af = Arc::new ( move || {
@@ -434,7 +395,7 @@ fn setup_combos__switche (switche: QbarCellId, k:KR) {
 
 
 /// _** Direct Task Switching (switche-blind) **__
-fn setup_combos__switche_blind (switche_blind: QbarCellId, k:KR) {
+fn cmb_switche_bl (switche_blind: Cell_T, k:KR) {
     // blind switch is just sending prev/next, but we gotta refresh the snapshot before we start
     // we're going to track whether we've refreshed, and have it clear whenever cursor leaves the cell
     // .. but the switching can trigger grid layout change, which can end/restart hover
@@ -499,7 +460,7 @@ fn setup_combos__switche_blind (switche_blind: QbarCellId, k:KR) {
 
 
 /// _** Ctrl-Tab switching **__
-fn setup_combos__tabs (tabs: QbarCellId, k:KR) {
+fn cmb_tabs (tabs: Cell_T, k:KR) {
     let ks = k.ks;
 
     fn tabs_wh_af (ks:KSR, dir_bkwd:bool) -> AF {
@@ -534,7 +495,7 @@ fn setup_combos__tabs (tabs: QbarCellId, k:KR) {
 
 
 /// _** Direct Tabs Switching **__
-fn setup_combos__tabs_blind (tabs_blind: QbarCellId, k:KR) {
+fn cmb_tabs_bl (tabs_blind: Cell_T, k:KR) {
     k.cm .add_combo ( cg().qc(tabs_blind).ev(WheelBkwd),  ag().k(PageDown).m(ctrl) );   // next tab
     k.cm .add_combo ( cg().qc(tabs_blind).ev(WheelFrwd),  ag().k(PageUp  ).m(ctrl) );   // prev tab
     k.cm .add_combo ( cg().qc(tabs_blind).ev(Press    ),  ag().k(Tab).m(ctrl)      );   // last tab
@@ -546,7 +507,7 @@ fn setup_combos__tabs_blind (tabs_blind: QbarCellId, k:KR) {
 
 
 /// _** Brightness .. plus .. dusky, gamma, gamgee overloads !! **__
-fn setup_combos__brightness (brightness: QbarCellId, k:KR) {
+fn cmb_brightness (brightness: Cell_T, k:KR) {
 
     fn gen_br_incr_af (incr:i32) -> AF {
         Arc::new ( move || { let _ = incr_brightness (2 * incr); } )
@@ -609,7 +570,7 @@ fn setup_combos__brightness (brightness: QbarCellId, k:KR) {
 
 
 /// _** Wheel to Arrows **__
-fn setup_combos__arrows (arrows: QbarCellId, k:KR) {
+fn cmb_arrows (arrows: Cell_T, k:KR) {
     let arrow_up   =  ag().k(ExtUp  );
     let arrow_down =  ag().k(ExtDown);
     let line_up    =  ag().k(I      ).m(alt).m(ctrl);
@@ -637,7 +598,7 @@ fn setup_combos__arrows (arrows: QbarCellId, k:KR) {
 
 
 /// _** Refresh for browser etc **__
-fn setup_combos__refresh (refresh: QbarCellId, k:KR) {
+fn cmb_refresh (refresh: Cell_T, k:KR) {
     // cell mouse click can do page refresh
     k.cm .add_combo ( cg().qc(refresh).ev(Press),  ag().k(F5) );
 
@@ -663,7 +624,7 @@ fn setup_combos__refresh (refresh: QbarCellId, k:KR) {
 
 
 /// _** Minimize and window Send-to-Back (RBtn) .. plus .. LBtn Qbar drag, MBtn Qbar close **__
-fn setup_combos__min_back (min_back: QbarCellId, k:KR) {
+fn cmb_min_back (min_back: Cell_T, k:KR) {
 
     // overloaded on this cell, we want it such that upon invoc-at-cursor if we release in this square,
     // .. then we'd hide the qbar instead of the default of making it go back to persisted state/pos (and vice-versa)
@@ -719,7 +680,7 @@ fn setup_combos__min_back (min_back: QbarCellId, k:KR) {
 
 
 /// _** Diff Nav (while IDE fgnd) **__
-fn setup_combos__diff (diff: QbarCellId, k:KR) {
+fn cmb_diff (diff: Cell_T, k:KR) {
     k.cm .add_combo ( cg().qc(diff).ev(WheelBkwd),    ag().k(ExtDown ).m(ctrl).m(alt) );    // next diff
     k.cm .add_combo ( cg().qc(diff).ev(WheelFrwd),    ag().k(ExtUp   ).m(ctrl).m(alt) );    // prev diff
     k.cm .add_combo ( cg().qc(diff).ev(Press    ),    ag().k(ExtRight).m(ctrl).m(alt) );    // accept left  -> right
@@ -730,7 +691,7 @@ fn setup_combos__diff (diff: QbarCellId, k:KR) {
 
 
 /// __** Darkening / brightening for Web Pages **__
-fn setup_combos__page_dark (page_dark: QbarCellId, k:KR) {
+fn cmb_page_dark (page_dark: Cell_T, k:KR) {
     let darken      = shortkeys_two_stroke_combo (F13, F13);
     let lighten     = shortkeys_two_stroke_combo (F13, F14);
     let dark_mode   = shortkeys_two_stroke_combo (F13, F17);
@@ -755,7 +716,7 @@ fn setup_combos__page_dark (page_dark: QbarCellId, k:KR) {
 
 
 /// __** Darkening / brightening for Images only **__
-fn setup_combos__image_dark (image_dark: QbarCellId, k:KR) {
+fn cmb_image_dark (image_dark: Cell_T, k:KR) {
     let im_darken   = || shortkeys_two_stroke_combo (F13, F15);
     let im_brighten = || shortkeys_two_stroke_combo (F13, F16);
     let im_zap      = || shortkeys_two_stroke_combo (F13, F19);
@@ -766,14 +727,15 @@ fn setup_combos__image_dark (image_dark: QbarCellId, k:KR) {
 
     k.cm .add_combo ( cg().qc(image_dark).ev(Press),          ag().af(im_inv()) );
     k.cm .add_combo ( cg().qc(image_dark).ev(Press).m(caps),  ag().af(im_zap()) );
-    k.cm .add_combo ( cg().qc(image_dark).ev(RbtnPress),      ag().af(im_zap()) );
+    k.cm .add_combo ( cg().qc(image_dark).ev(MbtnClick),      ag().af(im_zap()) );
+    k.cm .add_combo ( cg().qc(image_dark).ev(RbtnClick),      ag().af(im_zap()) );
 }
 
 
 
 
 /// __** y-axis percent toggle for TradingView **__
-fn setup_combos__tv_y_toggle (tv_y_toggle: QbarCellId, k:KR) {
+fn cmb_tv_y_tog (tv_y_toggle: Cell_T, k:KR) {
     k.cm .add_combo ( cg().qc(tv_y_toggle).ev(WheelBkwd),  ag().k(P).m(lalt) );
     k.cm .add_combo ( cg().qc(tv_y_toggle).ev(WheelFrwd),  ag().k(P).m(lalt) );
     k.cm .add_combo ( cg().qc(tv_y_toggle).ev(Press    ),  ag().k(P).m(lalt) );

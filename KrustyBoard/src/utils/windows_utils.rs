@@ -340,14 +340,23 @@ pub fn set_cursor (cursor_style:PCWSTR) { unsafe {
     SetCursor (LoadCursorW (None, cursor_style) .ok());
 } }
 
-pub fn win_fgnd_move_rel (dx:i32, dy:i32) { unsafe {
+
+// re the win move options below .. the sync MoveWindow can end up hogging cpu for no reason, and the async use should be mostly unnoticeable
+pub fn win_move_to (hwnd:Hwnd, x:i32, y:i32, width:i32, height:i32) {
+    win_move_to_async (hwnd, x, y, width, height);
+}
+pub fn win_move_to_sync (hwnd:Hwnd, x:i32, y:i32, width:i32, height:i32) { unsafe {
+    let _ = MoveWindow (hwnd.into(), x, y, width, height, false);
+    // ^^ the bool param at end flags whether to repaint or not .. and setting that true eats up cpu for little benefit
+} }
+pub fn win_move_to_async (hwnd:Hwnd, x:i32, y:i32, width:i32, height:i32) { unsafe {
+    let _ = SetWindowPos ( hwnd.into(), None, x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS );
+} }
+pub fn win_fgnd_move_rel (dx:i32, dy:i32) {
     let (hwnd, r) = win_get_fgnd_rect();
-    let _ = MoveWindow (hwnd.into(), r.left + dx, r.top + dy, r.right-r.left, r.bottom-r.top, true);
-} }
-pub fn win_fgnd_move_to (x:i32, y:i32, w:i32, h:i32) { win_move_to (win_get_fgnd(), x, y, w, h) }
-pub fn win_move_to (hwnd:Hwnd, x:i32, y:i32, width:i32, height:i32) { unsafe {
-    let _ = MoveWindow (hwnd.into(), x, y, width, height, false);    // the bool param at end flags whether to repaint or not
-} }
+    win_move_to_async (hwnd.into(), r.left + dx, r.top + dy, r.right-r.left, r.bottom-r.top);
+}
+
 
 pub fn win_find_by_win_class (cls:&str) -> Option<Hwnd> { unsafe {
    FindWindowW (&HSTRING::from(cls), PCWSTR::null()) .ok() .map (|h| h.into())

@@ -216,7 +216,7 @@ impl Mouse {
                 };
                 ks.capture_win_snap_dat (xy, hwnd, None);
             } );
-            let _ = InputProcessor::instance().input_af_queue .send (action);
+            let _ = InputProcessor::instance().afq_send (action);
         }
         else if ks.mouse.rbtn.down.is_set() && mk == caps {
             // since we use rbtn-scrolls for switching etc, we want to disable rbtn-pending on any caps-activity while rbtn down
@@ -233,7 +233,7 @@ impl Mouse {
                 let (cur_xy, lbtn_xy) = (MousePointer::pos(), ks.mouse.lbtn.down_xy.load());
                 let wsd_hwnd = ks.win_snap_dat.read() .map (|wsd| wsd.hwnd) .unwrap_or (win_get_hwnd_from_point(lbtn_xy));
                 let action = Box::new (move || ks.capture_win_snap_dat (cur_xy, wsd_hwnd, None) );
-                let _ = InputProcessor::instance().input_af_queue .send (action);
+                let _ = InputProcessor::instance().afq_send (action);
             }
             else if ks.mouse.rbtn.down.is_set() {
                 // we'll clear pending rbtns like upon press above

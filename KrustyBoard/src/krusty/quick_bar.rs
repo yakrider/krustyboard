@@ -2,7 +2,7 @@
 
 use std::thread;
 use std::time::Duration;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use eframe::emath::{pos2, Rect, vec2};
@@ -71,7 +71,8 @@ impl Label {
 pub type IndicatorFn = Arc <dyn Fn() -> bool + Send + Sync + 'static>;
 
 /// ActionCells can have optional icons that can be dynamically updated by the cell at render time
-pub type IconFn = Arc <dyn Fn() -> Option <&'static Icon> + Send + Sync + 'static>;
+/// (The IconFn is passed in a bool on whether the cell is active i.e is being hovered on)
+pub type IconFn = Arc <dyn Fn(bool) -> Option <&'static Icon> + Send + Sync + 'static>;
 
 
 
@@ -180,10 +181,11 @@ impl ActionGrid {
 }
 
 
-
+/// the GridSetupFn registered with qbar will be called upon init to provide egui ctx for any user grid setup
 pub type GridSetupFn = Box <dyn Fn (&Context) + Send + Sync + 'static>;
 
-pub type GetGridFn = Box <dyn Fn() -> Arc <ActionGrid> + Send + Sync + 'static>;
+/// the GetGridFn registered with qbar will be called for any dynamic grid updates, prior grid will be passed in for comparison
+pub type GetGridFn = Box <dyn Fn (Option <Arc <ActionGrid>>) -> Arc <ActionGrid> + Send + Sync + 'static>;
 
 
 # [derive ()]
@@ -210,6 +212,9 @@ pub struct QuickBar {
     // and a flag to temporarily pause refreshes .. (e.g when doing snap window swtiching via qbar cell scrolls)
     freeze_grid : Flag,
 
+    // we'll also maintain a ref to the active grid .. (e.g. to limit actions to only when it changes etc)
+    cur_grid : Mutex <Option <Arc <ActionGrid>>>,
+
 }
 
 
@@ -233,6 +238,8 @@ impl QuickBar {
 
                 refresh_grid  : Flag::default(),
                 freeze_grid   : Flag::default(),
+
+                cur_grid : Mutex::new (None),
             }
         )
     }
@@ -242,20 +249,23 @@ impl QuickBar {
         let _ = self.grid_setup_fn.set(gsfn);
     }
     /// users should register a fn so qbar can dynamically query for qbar grid at runtime (e.g. for fgnd dependent layout)
-    pub fn register_get_grid_fn (&self, gsfn: GetGridFn) {
-        let _ = self.get_grid_fn.set(gsfn);
+    pub fn register_get_grid_fn (&self, ggfn: GetGridFn) {
+        let _ = self.get_grid_fn.set(ggfn);
     }
 
-    // we'll have a thin getter-fn to actually query for the grid from the get-grid fn on demand
-    pub fn get_grid (&self) -> Option <Arc <ActionGrid>> {
-        self.get_grid_fn.get() .map (|ggfn| ggfn())
+    /// this can be used to explicitly recalc a new grid based on fgnd etc changes (calls the user installed get-grid fn)
+    pub fn get_new_grid (&self) -> Arc <ActionGrid> {
+        let ggfn = self.get_grid_fn.get() .expect ("GetGridFn must be registered before qbar start");
+        ggfn (Some (self.get_cur_grid()))
+    }
+    /// this will return the cached last-grid .. e.g. if need to compare with calcd new-grid
+    pub fn get_cur_grid (&self) -> Arc <ActionGrid> {
+        self.cur_grid.lock().unwrap().clone() .expect ("cur_grid should have been inited at qbar startup")
     }
 
     pub fn set_dragging (&self, is_dragging:bool) {
         if !is_dragging && self.drag_active.is_set() {
-            if let Some(grid) = self.get_grid() {
-                self.persist_pos (&grid);
-            }
+            self.persist_pos (&self.get_cur_grid());
         }
         self.drag_active.store (is_dragging);
     }
@@ -267,26 +277,23 @@ impl QuickBar {
     }
 
     pub fn cur_grid_check_visible(&self) -> bool {
-        self.get_grid() .is_some_and (|grid| grid.is_visible.is_set())
+        self.get_cur_grid().is_visible.is_set()
     }
     pub fn cur_grid_check_persist (&self) -> bool {
-        self.get_grid() .is_some_and (|grid| grid.is_persist.is_set())
+        self.get_cur_grid().is_persist.is_set()
     }
     pub fn cur_grid_check_prior_persist(&self) -> bool {
-        self.get_grid() .is_some_and (|grid| grid.prior_persist.is_set())
+        self.get_cur_grid().prior_persist.is_set()
     }
     pub fn cur_grid_set_prior_persist (&self, v:bool) {
-        if let Some(grid) = self.get_grid() {
-            grid.prior_persist.store(v);
-        }
+        self.get_cur_grid().prior_persist.store(v);
     }
     pub fn cur_grid_set_visible (&self, visible:bool) {
-        if let Some(grid) = self.get_grid() {
-            grid.is_visible.store(visible);
-            grid.is_persist.store(visible);
-            // and we'll update the grid's config entry (if any, else one gets created) so this persists across restarts
-            config::Config::instance() .deferred_update_conf__qbar_grid_visible (&grid.label, visible);
-        }
+        let grid = self.get_cur_grid();
+        grid.is_visible.store(visible);
+        grid.is_persist.store(visible);
+        // and we'll update the grid's config entry (if any, else one gets created) so this persists across restarts
+        config::Config::instance() .deferred_update_conf__qbar_grid_visible (&grid.label, visible);
     }
 
     pub fn set_freeze_grid (&self, v:bool) {
@@ -302,14 +309,12 @@ impl QuickBar {
     pub fn toggle (&self) {
         // toggling will open/close it with persistence (unlike for mouse invocations with fsc)
         if self.is_enabled.is_clear() { return }    // globally disabled
-        if let Some(grid) = self.get_grid() {
-            if grid.is_visible.is_clear() {
-                self.show (true, false);            // bools : persist, and open at stored loc
-                self.cur_grid_set_visible (true);   // persist the toggled state to config
-            } else {
-                self.hide (true);                   // bool : hide w force flag (if was persistent)
-                self.cur_grid_set_visible (false);  // persist the toggled state to config
-            }
+        if self.get_cur_grid().is_visible.is_clear() {
+            self.show (true, false);            // bools : persist, and open at stored loc
+            self.cur_grid_set_visible (true);   // persist the toggled state to config
+        } else {
+            self.hide (true);                   // bool : hide w force flag (if was persistent)
+            self.cur_grid_set_visible (false);  // persist the toggled state to config
         }
     }
 
@@ -324,27 +329,25 @@ impl QuickBar {
     }
 
     pub fn set_persistent (&self) {
-        if let Some(grid) = self.get_grid() {
-            grid.is_persist.set();
-            if grid.is_visible.is_set() { self.persist_pos(&grid) }
-            config::Config::instance() .deferred_update_conf__qbar_grid_visible (&grid.label, true);
-        }
+        let grid = self.get_cur_grid();
+        grid.is_persist.set();
+        if grid.is_visible.is_set() { self.persist_pos(&grid) }
+        config::Config::instance() .deferred_update_conf__qbar_grid_visible (&grid.label, true);
     }
+
 
     pub fn hide (&self, force:bool) {
 
-        let grid = self.get_grid();
+        let grid = self.get_cur_grid();
 
-        if let Some(g) = grid.as_ref()  &&  g.is_persist.is_set()  &&  !force {
+        if grid.is_persist.is_set()  &&  !force {
             return  // <- if we were shown w persist flag, only a force close should hide it
         };
 
         // lets save the qbar window position (if it was persistant) in case it has moved around
-        if let Some(g) = grid.as_ref() {
-            if g.is_persist.is_set() { self.persist_pos(g) }
-            g.is_persist.clear();
-            g.is_visible.clear();
-        }
+        if grid.is_persist.is_set() { self.persist_pos(&grid) }
+        grid.is_persist.clear();
+        grid.is_visible.clear();
         self.is_shown.clear();
 
         let hwnd = Hwnd (self.hwnd.load(Ordering::Relaxed));
@@ -364,6 +367,7 @@ impl QuickBar {
         }
     }
 
+
     pub fn show (&self, persist:bool, at_cursor:bool) {
 
         // we're going to hide/unhide manually, as sending Viewport cmd to unset visible appears irreversible (egui bug)
@@ -373,11 +377,12 @@ impl QuickBar {
         // e.g. windows reposition requires un-minimize to have happened first (not at same time) .. and egui queues up cmds and so on
         // so instead, we'll do most of that w win-api cmds directly which seem more robust and reliable
 
-        let Some(grid) = self.get_grid() else { return };
 
         if self.is_enabled.is_clear() { return }
 
         self.is_shown.set();
+
+        let grid = self.get_cur_grid();
         grid.is_visible.set();
         grid.is_persist.store(persist);
         self.refresh_grid.set();
@@ -397,6 +402,7 @@ impl QuickBar {
         self.defocus();
     }
 
+
     pub fn reposition_qbar (&self, pos:&Point, grid:&ActionGrid) {
 
         let px_sz = self.get_scaled_grid_px_sz (grid);
@@ -413,6 +419,7 @@ impl QuickBar {
         }
     }
 
+
     pub fn get_scaled_grid_px_sz (&self, grid:&ActionGrid) -> CellDims {
         // we'll need scaling to calc the qbar's new position/size
         let scaling = self.ctx.get() .map_or (1.0, |ctx| ctx.pixels_per_point());
@@ -425,8 +432,9 @@ impl QuickBar {
         CellDims::new (width as u32, height as u32)
     }
 
+
     pub fn handle_invocation (&self) {
-        let Some(grid) = self.get_grid() else { return };
+        let grid = self.get_cur_grid();
         // we'll cache the persist state into prior_persist so we can check whether to persist upon invoc-clear
         grid.prior_persist .store (grid.is_persist.is_set());
         // and if we are to persist, we should update the persist position
@@ -436,8 +444,7 @@ impl QuickBar {
     }
     pub fn handle_invocation_clear (&self) {
         // if cur-grid had prior persistent, we move qbar back there, else we hide it
-        let Some(grid) = self.get_grid() else { return };
-        if grid.prior_persist.is_clear() {
+        if self.get_cur_grid().prior_persist.is_clear() {
             self.hide(false);
             // ^^ closing w/o force flag means it wont close if persist flag set, e.g by kbd invocation
         } else {
@@ -445,6 +452,7 @@ impl QuickBar {
             // ^^ show persistent at stored loc (not at cursor)
         }
     }
+
 
     pub fn handle_fgnd_change (&self, fgnd_hwnd:Hwnd) {
         // we'd like the qb grid to check for updates, so we'll mark a flag, and wake up the ui-event-loop
@@ -459,6 +467,7 @@ impl QuickBar {
         }
     }
 
+
     fn resize (&self, grid: &ActionGrid) { unsafe {
         let hwnd = Hwnd (self.hwnd.load(Ordering::Relaxed));
         let scaling = self.ctx.get() .map_or (1.0, |ctx| ctx.pixels_per_point());
@@ -467,6 +476,7 @@ impl QuickBar {
         let height = (scaling * grid_sz.height as f32) as i32;
         let _ = SetWindowPos (hwnd.into(), Some(HWND_TOPMOST), 0, 0, width, height, SWP_NOZORDER | SWP_NOMOVE | SWP_ASYNCWINDOWPOS);
     } }
+
 
     pub fn defocus (&self) {
         // the idea here is that we want all kbd input going to underlying windows rather than the qbar .. so we never want it have focus
@@ -544,9 +554,11 @@ impl QuickBar {
 
                     // we can now access the current grid and have the qbar show/hide as appropriate
                     let ggfn = self.get_grid_fn.get().expect("A runtime 'get grid' Fn must be registered before starting QuickBar");
+                    *self.cur_grid.lock().unwrap() = Some(ggfn(None));
                     thread::spawn ( move || {
                         thread::sleep (Duration::from_millis(20));
-                        let cur_grid = ggfn();
+                        // ^^ delay lets events/fgnd be processed
+                        let cur_grid = ggfn(None);
                         if cur_grid.is_persist.is_set() {
                             self.show (true, false);
                         } else {
@@ -567,6 +579,7 @@ impl QuickBar {
 
 
 
+
 impl eframe::App for &QuickBar {
 
     #[allow (static_mut_refs)]
@@ -582,47 +595,47 @@ impl eframe::App for &QuickBar {
         // note that using static mut rquires us to use unsafe .. should be ok here coz only the same thread calls here
         static mut hov_cell : Option <Arc <ActionCell>> = None;
 
-        // we also allow dynamically updating the grid based on fgnd context, so we'll want to cache a grid ref for cur painting ..
-        // then if the grid changes, we'll pick up the change in the next repaint
-        static mut grid_s : OnceLock <Arc<ActionGrid>> = OnceLock::new();
-        let grid = unsafe { grid_s .get_or_init (|| self.get_grid().unwrap()) };
-        // ^^ we'd never get here without having a grid-provider
+        let grid = self.get_cur_grid();
 
         // and if the refresh-grid flag is set (typically due to fgnd change), we'll requery and update to a new grid
-        if self.refresh_grid.is_set() && self.freeze_grid.is_clear() { unsafe {
+        if self.refresh_grid.is_set() && self.freeze_grid.is_clear() {
+
             self.refresh_grid.clear();
-            if let Some(grid) = grid_s.get_mut() {
-                let Some(new_grid) = self.get_grid() else { return };
-                if !Arc::ptr_eq (grid, &new_grid) {
-                    if self.is_enabled.is_set() && new_grid.is_visible.is_set() {
-                        if new_grid.grid_sz != grid.grid_sz || new_grid.cell_sz != grid.cell_sz {
-                            self.resize(&new_grid);
-                        }
-                        let (grid_pos, grid_dims) = (new_grid.cur_pos.load(), self.get_scaled_grid_px_sz(&new_grid));
-                        if grid_pos != grid.cur_pos.load() {
-                            self.reposition_qbar (&new_grid.cur_pos.load(), &new_grid);
-                        }
-                        if self.is_shown.is_clear() {
-                            self.show (new_grid.is_persist.is_set(), false);
-                        }
-                        // additionally, egui has issues ignoring pointer till next pointer motion after app switching etc
-                        // so we'll try and jiggle cursor here if such is the case
-                        let mouse_pos = utils::get_pointer_loc();
-                        if mouse_pos.x >= grid_pos.x  &&  mouse_pos.x <= grid_pos.x + grid_dims.width as i32  &&
-                            mouse_pos.y >= grid_pos.y  &&  mouse_pos.y <= grid_pos.y + grid_dims.height as i32
-                        {
-                            jiggle_cursor (1, 1, 1, 50)
-                        }
-                        // now we'll come back again to pick up this updated mut static
-                        ctx.request_repaint();
-                    } else if self.is_shown.is_set() {
-                        self.hide(true);
+            let new_grid = self.get_new_grid();
+
+            if !Arc::ptr_eq (&grid, &new_grid) {
+
+                *self.cur_grid.lock().unwrap() = Some(new_grid.clone());
+                // ^^ we update the cur grid asap so other fns like 'show' etc can use it below
+
+                if self.is_enabled.is_set() && new_grid.is_visible.is_set() {
+                    if new_grid.grid_sz != grid.grid_sz || new_grid.cell_sz != grid.cell_sz {
+                        self.resize(&new_grid);
                     }
-                    *grid = new_grid;
-                    return
+                    let (grid_pos, grid_dims) = (new_grid.cur_pos.load(), self.get_scaled_grid_px_sz(&new_grid));
+                    if grid_pos != grid.cur_pos.load() {
+                        self.reposition_qbar (&new_grid.cur_pos.load(), &new_grid);
+                    }
+                    if self.is_shown.is_clear() {
+                        self.show (new_grid.is_persist.is_set(), false);
+                    }
+                    // additionally, egui has issues ignoring pointer till next pointer motion after app switching etc
+                    // so we'll try and jiggle cursor here if such is the case
+                    let mouse_pos = utils::get_pointer_loc();
+                    if mouse_pos.x >= grid_pos.x  &&  mouse_pos.x <= grid_pos.x + grid_dims.width as i32  &&
+                        mouse_pos.y >= grid_pos.y  &&  mouse_pos.y <= grid_pos.y + grid_dims.height as i32
+                    {
+                        jiggle_cursor (1, 1, 1, 50)
+                    }
+                    // now we'll come back again to pick up this updated mut static
+                    ctx.request_repaint();
+                } else if self.is_shown.is_set() {
+                    self.hide(true);
                 }
+                return
             }
-        } }
+        }
+
 
         if self.is_shown.is_clear() {
             // we can exit early, but we'll clear up and notify any active hov-cell if that might have had hover
@@ -634,6 +647,7 @@ impl eframe::App for &QuickBar {
             }
             return
         }
+
 
         egui::CentralPanel::default()
             .frame ( egui::Frame::NONE.outer_margin (egui::Margin::same(ActionGrid::OUTER_MARGIN as i8)) )
@@ -661,16 +675,17 @@ impl eframe::App for &QuickBar {
                     let rect = Rect::from_min_size (cpos, csz);
 
                     let cell = ui.allocate_rect (rect, egui::Sense::click());
+                    let hovered = cell.hovered();
 
                     ui.painter().rect_filled ( rect, 0.0,
-                        if cell.hovered() { Color32::from_gray(80) } else { Color32::from_gray(20) },
+                        if hovered { Color32::from_gray(80) } else { Color32::from_gray(20) },
                     );
                     //ui.painter().rect_filled ( rect, 0.0, Color32::from_gray(20) );
 
                     ui.painter() .rect_stroke ( rect, 0.0, egui::Stroke::new (0.5_f32, Color32::from_gray(100)), StrokeKind::Outside );
                     // ^^ adds the border between cells that makeup the grid
 
-                    if let Some(ico) = cur_cell.icon_fn.as_ref() .and_then (|f| f()) {
+                    if let Some(ico) = cur_cell.icon_fn.as_ref() .and_then (|f| f (hovered)) {
                         let ico_pos = pos2 ( cpos.x + (csz.x - ico.sz_hint.x)/2.0, cpos.y + (csz.y - ico.sz_hint.y)/2.0 );
                         let im_rect = Rect::from_min_size (ico_pos, ico.sz_hint);
                         egui::Image::from_texture (&ico.txh) .paint_at (ui, im_rect);
@@ -690,7 +705,7 @@ impl eframe::App for &QuickBar {
                         ui.painter() .rect_filled (sq_wh, 0.0, Color32::from_rgb(255, 255, 0));
                     }
 
-                    if cell.hovered() {
+                    if hovered {
                         // we'll eval hover-end using last stashed hover-cell id
                         // and we cant listen to wheel here, so we'll just mark which cell we're on
                         if let Some(lhc) = last_hc.as_ref() {

@@ -145,8 +145,8 @@ impl ComboGen <ComboGenSt_Init> {
         ComboGen { dat: self.dat, st }
     }
     /// Create ComboGen around a qbar-cell (an action must be specified with .ev() to complete the combo)
-    pub fn qc (self, cell:QbarCellId) -> ComboGen <ComboGenSt_QbarCell> {
-        let st = ComboGenSt_QbarCell { cell, action: QbarCellEv_T::Click };
+    pub fn qc (self, cell: impl Into<QbarCellId>) -> ComboGen <ComboGenSt_QbarCell> {
+        let st = ComboGenSt_QbarCell { cell: cell.into(), action: QbarCellEv_T::Click };
         ComboGen { dat: self.dat, st }
     }
 }

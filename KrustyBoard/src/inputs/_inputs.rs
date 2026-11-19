@@ -112,15 +112,10 @@ impl From<i32> for MouseWheelEv_T {
 
 
 
-/// QbarCellId is a unique id derived from user defined QbarCell enums
+/// QbarCellId is a unique id that should be derived from user defined QbarCell enums
 /// .. It gets passed into events pumped by qbar, and can be baked into combos for later matching
 #[derive (Debug, Default, Eq, PartialEq, Hash, Copy, Clone)]
 pub struct QbarCellId (pub u32);
-impl QbarCellId {
-    /// (0 is reserved as the no-cell / unqualified value)
-    pub fn wrapped (v:u32) -> QbarCellId { QbarCellId (v) }
-    pub fn is_none (&self) -> bool { self.0 == 0 }
-}
 
 
 /// The quick-bar cell interactions that get injected into the regular input-processing flow as qbar-events

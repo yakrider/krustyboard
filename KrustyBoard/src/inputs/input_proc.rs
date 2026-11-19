@@ -2,14 +2,18 @@
 
 use std::{panic, thread};
 use std::os::raw::c_int;
-use std::sync::atomic::{Ordering, AtomicU32, AtomicIsize, AtomicU64};
+use std::sync::Arc;
+use std::sync::atomic::{Ordering, AtomicIsize, AtomicUsize, AtomicU32, AtomicU64};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::OnceLock;
-use tracing::{info, error};
+use std::time::Instant;
+
 use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM, GetLastError};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use tracing::{info, error};
 
 use crate::{ *, EvCbFn_T::* };
 
@@ -28,6 +32,12 @@ pub const DBL_TAP_THRESH_MS_MBTN : u32 = 400;
 
 pub const SRC_ID_MASK_KBD   : u64 = 1 << 63;
 pub const SRC_ID_MASK_MOUSE : u64 = 1 << 62;
+
+
+pub const AFQ_CAPACITY         : usize = 500;
+pub const AFQ_EMERGENCY_THRESH : usize = 400;
+// ^^ 80% capacity safeguard at which we remove OS hooks (to prevent blocking inputs)
+
 
 
 #[derive (Debug, Eq, PartialEq, Hash, Copy, Clone)]
@@ -67,6 +77,9 @@ impl EvProc_Ds {
 /// This lets everyone use the iput-proc event-queue to push off tasks to (w/o having to call instance at runtime)
 pub struct InputProcessor {
 
+    /// the input bindings hold mapping for kbdkeys/mouse events to bound actions
+    pub input_bindings : Bindings,
+
     /// handle returned by OS to the lower level kbd hook that we set (needed to unhook later)
     kbd_hook : AtomicIsize,
     /// handle returned by OS to the lower level mouse hook that we set (needed to unhook later)
@@ -74,10 +87,12 @@ pub struct InputProcessor {
     /// handle to the input-processing thread (so we can send msg to stop it when desired)
     iproc_thread : AtomicU32,
 
-    /// the input bindings hold mapping for kbdkeys/mouse events to bound actions
-    pub input_bindings : Bindings,
     /// for queued callback types, send all input events (kbd/mouse) to same processing queue (w event args pre-packaged in it)
-    pub input_af_queue : SyncSender <EvCbFn_QueuedProc_T>,
+    input_af_queue : SyncSender <EvCbFn_QueuedProc_T>,
+    /// queue depth and performance bookkeeping
+    afq_cur_len      : Arc <AtomicUsize>,
+    afq_peak_len     : Arc <AtomicUsize>,
+    afq_peak_exec_us : Arc <AtomicU64>,
 
     /// cached last-kbd-event (digest) .. used for setting is_repeat flag for kbd events
     last_kbd_event   : AtomicU64,
@@ -99,29 +114,24 @@ impl InputProcessor {
         static INSTANCE: OnceLock <InputProcessor> = OnceLock::new();
 
         INSTANCE .get_or_init ( || {
-            // we'll create and spawn out channel for kbd and mouse queued events, and get it started
+
+            // we'll create and spawn our channel for kbd and mouse queued events, and get it started
             // (we expect queue drained asap, but we'll keep excess slots as wheel-events on spin can get quite bursty)
             // the processor will hold the sender to this queue for everyone to clone/use
-            let (input_queue_sender, input_queue_receiver) = sync_channel::<EvCbFn_QueuedProc_T> (500);
 
-            thread::spawn (move || {
-                utils::win_set_thread_dpi_aware();
-                // if this thread panics, we might potentially leave the pc unusable .. so we'd rather have the process quit
-                if panic::catch_unwind ( || {
-                    while let Ok(af) = input_queue_receiver.recv() { af() }
-                } ) .is_err() {
-                    error! ("PANIC in Input Processor AF Queue thread .. we gonna quit!");
-                    std::process::exit(1);
-                }
-            });
+            let (input_queue_sender, input_queue_receiver) = sync_channel::<EvCbFn_QueuedProc_T> (AFQ_CAPACITY);
 
-            InputProcessor {
+            let iproc = InputProcessor {
+                input_bindings   : Bindings::new(),
+
                 kbd_hook         : AtomicIsize::default(),
                 mouse_hook       : AtomicIsize::default(),
                 iproc_thread     : AtomicU32::default(),
 
-                input_bindings   : Bindings::new(),
                 input_af_queue   : input_queue_sender,
+                afq_cur_len      : Arc::new (AtomicUsize::default()),
+                afq_peak_len     : Arc::new (AtomicUsize::default()),
+                afq_peak_exec_us : Arc::new (AtomicU64::default()),
 
                 last_kbd_event   : AtomicU64::default(),
                 last_press_event : AtomicU64::default(),
@@ -129,7 +139,28 @@ impl InputProcessor {
 
                 last_click_event : AtomicU64::default(),
                 last_click_stamp : AtomicU32::default(),
-            }
+            };
+
+            // now lets start our processing thread
+            let (cur_len, peak_exec) = (iproc.afq_cur_len.clone(), iproc.afq_peak_exec_us.clone());
+            thread::spawn (move || {
+                utils::win_set_thread_dpi_aware();
+                // if this thread panics, we might potentially leave the pc unusable .. so we'd rather have the process quit
+                if panic::catch_unwind ( || {
+                    while let Ok(af) = input_queue_receiver.recv() {
+                        cur_len.fetch_sub (1, Ordering::Relaxed);
+                        let t0 = Instant::now();
+                        af();
+                        let elapsed_us = t0.elapsed().as_micros() as u64;
+                        peak_exec.fetch_max (elapsed_us, Ordering::Relaxed);
+                    }
+                } ) .is_err() {
+                    error! ("PANIC in Input Processor AF Queue thread .. we gonna quit!");
+                    std::process::exit(1);
+                }
+            });
+
+            iproc
         } )
 
     }
@@ -292,6 +323,7 @@ impl InputProcessor {
     }
 
 
+
     /// Common input events processor .. <br>
     /// Both kbd and mouse events from hooks get packaged into an InputEvent and sent here for processing
     pub fn proc_input_event (&self, event:Event) -> EvProp_D {
@@ -323,7 +355,7 @@ impl InputProcessor {
                 }
                 EvCbFn_Queued(cb) => {
                     //let cb = cb.clone();
-                    let _ = self.input_af_queue.send ( Box::new ( move || cb(event) ) );
+                    self.afq_send ( Box::new ( move || cb(event) ) );
                 }
             }
         }
@@ -357,12 +389,51 @@ impl InputProcessor {
         // note that we're using the same input-af-queue ..
         // .. and its non-ideal as some other event might have snuck in between event and its combo proc
         // .. but a separate queue woudlnt fix it either .. and eitherway shoudlnt be a problem if queue clearance is fast enough
-        let _ = self.input_af_queue .send (Box::new (move || cm.combo_maps_handle_input (bmk, &event)));
+        self.afq_send (Box::new (move || cm.combo_maps_handle_input (bmk, &event)));
 
         // combo-proc-handled keys should be completely blocked past combo-proc (both keydn and keyup etc)
         // (not least because the actual combo proc is queued for later .. so either we bail early, or we combo-proc and stop cur event)
         EvProp_Stop
 
+    }
+
+
+    /// Enqueues an action to the input-af-queue with bookkeeping and overflow safeguards.<br>
+    /// If the queue backlog hits the emergency threshold, triggers emergency suspend to avoid blocking.
+    pub fn afq_send (&self, action: EvCbFn_QueuedProc_T) {
+        let cur = self.afq_cur_len.load (Ordering::Relaxed);
+        if cur >= AFQ_EMERGENCY_THRESH {
+            error! (
+                "EMERGENCY: Input-processor AF queue saturated! Backlog: {} >= {} (peak: {}). Suspending Krusty !!",
+                cur, AFQ_EMERGENCY_THRESH, self.afq_peak_len.load (Ordering::Relaxed)
+            );
+            thread::spawn ( || KrustyState::instance().suspend_krusty() );
+            return;
+        }
+
+        let new_len = self.afq_cur_len.fetch_add (1, Ordering::Relaxed) + 1;
+        self.afq_peak_len.fetch_max (new_len, Ordering::Relaxed);
+
+        if let Err(_err) = self.input_af_queue.send (action) {
+            self.afq_cur_len.fetch_sub (1, Ordering::Relaxed);
+            tracing::warn! ("error trying to send to input-processor af queue !!");
+            return;
+        }
+    }
+
+
+
+    /// Formats a compact snapshot of input-af-queue telemetry for diagnostic dumps
+    pub fn af_queue_snapshot (&self) -> String {
+        let cur = self.afq_cur_len.load (Ordering::Relaxed);
+        let peak = self.afq_peak_len.load (Ordering::Relaxed);
+        let peak_us = self.afq_peak_exec_us.load (Ordering::Relaxed);
+        let peak_fmt = if peak_us < 1000 {
+            format! ("{}µs", peak_us)
+        } else {
+            format! ("{:.1}ms", peak_us as f64 / 1000.0)
+        };
+        format! ("afq-[len:{}, peak:{}, peak_af:{}]", cur, peak, peak_fmt)
     }
 
 
