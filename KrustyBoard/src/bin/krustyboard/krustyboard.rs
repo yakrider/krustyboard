@@ -1,5 +1,12 @@
+// Prevents additional console window on Windows, DO NOT REMOVE!!
+// disable consoles for release -> #![cfg_attr (all (not(debug_assertions), target_os="windows"), windows_subsystem="windows")]
+// disable consoles always      -> #![cfg_attr (all (not(debug_assertions), target_os="windows"), windows_subsystem="windows")]
+#![cfg_attr (
+    all ( not(debug_assertions), target_os = "windows" ),
+    windows_subsystem = "windows"
+)]
+//
 #![allow (non_camel_case_types, non_snake_case, non_upper_case_globals, unused_doc_comments)]
-
 
 mod qbar_grid;
 // ^^ The actual set-up of the action-grid for the quick-bar is separated into its own file
@@ -1246,9 +1253,8 @@ fn setup_win_key_combos (k:KR) {
     k.cm .add_combo ( cg().k(I).no_rpt().m(lwin),  ag().af(action(start_irfanview)) );
 
     // win-n for incognito browser, and win-m (next to n) for regular
-    k.cm .add_combo ( cg().k(N).no_rpt().m(lwin),          ag().af (action (start_chrome_incognito)) );
-    k.cm .add_combo ( cg().k(N).no_rpt().m(lwin).m(caps),  ag().af (action (start_chrome_incognito)) );
-    k.cm .add_combo ( cg().k(M).no_rpt().m(lwin),          ag().af (action (start_chrome)) );
+    k.cm .add_combo ( cg().k(N).no_rpt().m(lwin),  ag().af (action (start_chrome_incognito)) );
+    k.cm .add_combo ( cg().k(M).no_rpt().m(lwin),  ag().af (action (start_chrome)) );
 
     // win-caps-n or win-caps-f-n for firefox
     k.cm .add_combo ( cg().k(N).no_rpt().m(lwin).m(caps),         ag().af (action (start_firefox_incognito)) );

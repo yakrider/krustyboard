@@ -58,7 +58,6 @@ impl MouseBtnState {
 
 
 
-#[derive (Debug)]
 pub struct MouseWheelState {
     pub wheel : MouseWheel,
     pub last_stamp : EventStamp,
@@ -80,7 +79,6 @@ impl MouseWheelState {
 
 
 
-#[derive (Debug)]
 pub struct Mouse {
     _private  : (),
     // btns
@@ -103,14 +101,7 @@ impl Mouse {
     pub fn instance () -> &'static Mouse {
         use crate::{MouseButton::*, MouseWheel::*};
 
-        static VERT_WHEEL  : OnceLock <MouseWheelState> = OnceLock::new();
-        static HORIZ_WHEEL : OnceLock <MouseWheelState> = OnceLock::new();
-
-        static LEFT_BTN   : OnceLock <MouseBtnState> = OnceLock::new();
-        static RIGHT_BTN  : OnceLock <MouseBtnState> = OnceLock::new();
-        static MIDDLE_BTN : OnceLock <MouseBtnState> = OnceLock::new();
-        static X1_BTN     : OnceLock <MouseBtnState> = OnceLock::new();
-        static X2_BTN     : OnceLock <MouseBtnState> = OnceLock::new();
+        // note that we'll obtain static refs to the contents here by using Box::leak, and hold them for app lifetime
 
         static INSTANCE : OnceLock <Mouse> = OnceLock::new();
 
@@ -118,14 +109,14 @@ impl Mouse {
             Mouse {
                 _private: (),
 
-                lbtn   : LEFT_BTN   .get_or_init (|| MouseBtnState::new(LeftButton  )),
-                rbtn   : RIGHT_BTN  .get_or_init (|| MouseBtnState::new(RightButton )),
-                mbtn   : MIDDLE_BTN .get_or_init (|| MouseBtnState::new(MiddleButton)),
-                x1btn  : X1_BTN     .get_or_init (|| MouseBtnState::new(X1Button    )),
-                x2btn  : X2_BTN     .get_or_init (|| MouseBtnState::new(X2Button    )),
+                lbtn   : Box::leak (Box::new ( MouseBtnState::new (LeftButton  ) )),
+                rbtn   : Box::leak (Box::new ( MouseBtnState::new (RightButton ) )),
+                mbtn   : Box::leak (Box::new ( MouseBtnState::new (MiddleButton) )),
+                x1btn  : Box::leak (Box::new ( MouseBtnState::new (X1Button    ) )),
+                x2btn  : Box::leak (Box::new ( MouseBtnState::new (X2Button    ) )),
 
-                vwheel : VERT_WHEEL .get_or_init (|| MouseWheelState::new(DefaultWheel)),
-                hwheel : HORIZ_WHEEL.get_or_init (|| MouseWheelState::new(HorizontalWheel)),
+                vwheel : Box::leak (Box::new ( MouseWheelState::new (DefaultWheel   ) )),
+                hwheel : Box::leak (Box::new ( MouseWheelState::new (HorizontalWheel) )),
             }
         } )
     }
@@ -204,19 +195,16 @@ impl Mouse {
             // .. but with caps ..ideally, we should allow adding caps to win-drag to modify the drag from whereever the pointer is at ..
             // however, given how wildly the pointer can lead the window, we still want the hwnd to be clamped to the lbtn-pressed hwnd!
             // .. so we'll use pointer from cur mouse, but keep the hwnd as was in the last win-snap-dat currently being used!
-            let action = Box::new ( move || {
-                let (cur_xy, lbtn_xy) = (MousePointer::pos(), ks.mouse.lbtn.down_xy.load());
-                let wsd_hwnd = ks.win_snap_dat.read() .map (|wsd| wsd.hwnd) .unwrap_or (win_get_hwnd_from_point(lbtn_xy));
-                let (xy, hwnd) = if mk == lwin {
-                    //(lbtn_xy, win_get_hwnd_from_point(lbtn_xy))
-                    (lbtn_xy, wsd_hwnd)
-                } else { // i.e. caps
-                    //let hwnd = ks.win_snap_dat.read() .map (|wsd| wsd.hwnd) .unwrap_or (win_get_hwnd_from_point(lbtn_xy));
-                    (cur_xy, wsd_hwnd)
-                };
-                ks.capture_win_snap_dat (xy, hwnd, None);
-            } );
-            let _ = InputProcessor::instance().afq_send (action);
+            let (cur_xy, lbtn_xy) = (MousePointer::pos(), ks.mouse.lbtn.down_xy.load());
+            let wsd_hwnd = ks.win_snap_dat.read() .map (|wsd| wsd.hwnd) .unwrap_or (win_get_hwnd_from_point(lbtn_xy));
+            let (xy, hwnd) = if mk == lwin {
+                //(lbtn_xy, win_get_hwnd_from_point(lbtn_xy))
+                (lbtn_xy, wsd_hwnd)
+            } else { // i.e. caps
+                //let hwnd = ks.win_snap_dat.read() .map (|wsd| wsd.hwnd) .unwrap_or (win_get_hwnd_from_point(lbtn_xy));
+                (cur_xy, wsd_hwnd)
+            };
+            ks.capture_win_snap_dat (xy, hwnd, None);
         }
         else if ks.mouse.rbtn.down.is_set() && mk == caps {
             // since we use rbtn-scrolls for switching etc, we want to disable rbtn-pending on any caps-activity while rbtn down
@@ -232,8 +220,7 @@ impl Mouse {
                 // if we're exiting drag-resize into drag-move, so we should refresh our win-snap dat reference
                 let (cur_xy, lbtn_xy) = (MousePointer::pos(), ks.mouse.lbtn.down_xy.load());
                 let wsd_hwnd = ks.win_snap_dat.read() .map (|wsd| wsd.hwnd) .unwrap_or (win_get_hwnd_from_point(lbtn_xy));
-                let action = Box::new (move || ks.capture_win_snap_dat (cur_xy, wsd_hwnd, None) );
-                let _ = InputProcessor::instance().afq_send (action);
+                ks.capture_win_snap_dat (cur_xy, wsd_hwnd, None);
             }
             else if ks.mouse.rbtn.down.is_set() {
                 // we'll clear pending rbtns like upon press above
@@ -252,13 +239,12 @@ impl Mouse {
 pub fn setup_standard_mbtn_press_handling (mbs: &'static MouseBtnState, k:KR) {
     use crate::MouseBtnEv_T::*;
     k.iproc.input_bindings .bind_btn_event (mbs.btn, BtnDown, EvCbEntry {
-        ev_proc_ds: EvProc_Ds::new (EvProp_Undet, ComboProc_Undet),
-        cb : EvCbFn_Inline ( Arc::new ( move |ev| {
+        ev_proc_ds: EvProc_Ds::new (EvProp_Stop, ComboProc_Enable),
+        cb : EvCbFn_Queued ( Arc::new ( move |ev| {
             mbs.down.set(); mbs.consumed.clear();
             if let EventDat::btn_event { xy, .. } = ev.dat {  mbs.down_xy.store (xy) }
             update_dbl_tap (&ev, &mbs.dbl_tap);
             // the rest of the behavior we'll let be defined via combo mapping
-            EvProc_Ds::new (EvProp_Stop, ComboProc_Enable)
         } ) ),
     } );
 }
@@ -267,11 +253,10 @@ pub fn setup_standard_mbtn_press_handling (mbs: &'static MouseBtnState, k:KR) {
 pub fn setup_standard_mbtn_release_handling (mbs: &'static MouseBtnState, k:KR) {
     use crate::MouseBtnEv_T::*;
     k.iproc.input_bindings .bind_btn_event (mbs.btn, BtnUp, EvCbEntry {
-        ev_proc_ds: EvProc_Ds::new (EvProp_Undet, ComboProc_Undet),
-        cb : EvCbFn_Inline ( Arc::new ( move |_| {
+        ev_proc_ds: EvProc_Ds::new (EvProp_Stop, ComboProc_Enable),
+        cb : EvCbFn_Queued ( Arc::new ( move |_| {
             mbs.down.clear(); mbs.dbl_tap.clear();
             // the rest of the behavior we'll let be defined via combo mapping
-            EvProc_Ds::new (EvProp_Stop, ComboProc_Enable)
         } ) ),
     } );
 }
@@ -289,16 +274,20 @@ pub fn setup_mouse_right_btn_release_handling (k:KR) {
     let mbtn = k.ks.mouse.rbtn;
     k.iproc.input_bindings .bind_btn_event (RightButton, BtnUp, EvCbEntry {
         ev_proc_ds: EvProc_Ds::new (EvProp_Undet, ComboProc_Undet),
-        //cb : EvCbFn_Inline ( Arc::new ( move |ev| handle_mouse_right_btn_up (&ks, ev) ) )
         cb : EvCbFn_Inline ( Arc::new ( move |ev| {
-            mbtn.down.clear(); mbtn.dbl_tap.clear();
             if ev.extra_info == SWITCHE_INJECTED_IDENTIFIER_EXTRA_INFO {
-                mbtn.active.clear();
-                k.ks.in_right_btn_scroll_state.set();
-                // ^^ note that we let even down state be cleared above, even though its not phys rbtn-up, as switche might block the phys rbtn-up
-                // (mostly in case swi is before krusty in hook chain .. else we'd hear the phys rbtn-up before swi anyway)
+                k.iproc.afq_send (Box::new ( move || {
+                    mbtn.down.clear(); mbtn.dbl_tap.clear();
+                    mbtn.active.clear();
+                    k.ks.in_right_btn_scroll_state.set();
+                    // ^^ note that we let even down state be cleared above, even though its not phys rbtn-up, as switche might block the phys rbtn-up
+                    // (mostly in case swi is before krusty in hook chain .. else we'd hear the phys rbtn-up before swi anyway)
+                } ) );
                 EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
             } else {
+                k.iproc.afq_send (Box::new ( move || {
+                    mbtn.down.clear(); mbtn.dbl_tap.clear();
+                } ) );
                 // the rest we'll treat as physical events (even if its from other unrecognized injections)
                 // .. and let combo mapping handle everything else
                 EvProc_Ds::new (EvProp_Stop, ComboProc_Enable)

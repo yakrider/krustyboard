@@ -215,6 +215,9 @@ pub struct QuickBar {
     // we'll also maintain a ref to the active grid .. (e.g. to limit actions to only when it changes etc)
     cur_grid : Mutex <Option <Arc <ActionGrid>>>,
 
+    // and cache a flag when hover is active .. (alt could cache the active hov cell if need be later)
+    hov_active : Flag,
+
 }
 
 
@@ -239,7 +242,8 @@ impl QuickBar {
                 refresh_grid  : Flag::default(),
                 freeze_grid   : Flag::default(),
 
-                cur_grid : Mutex::new (None),
+                cur_grid   : Mutex::new (None),
+                hov_active : Flag::default(),
             }
         )
     }
@@ -466,6 +470,9 @@ impl QuickBar {
             self.defocus()
         }
     }
+    pub fn handle_modkey_event (&self, _key:ModKey, _is_press:bool) {
+        if self.hov_active.is_set() { self.request_repaint() }
+    }
 
 
     fn resize (&self, grid: &ActionGrid) { unsafe {
@@ -642,6 +649,7 @@ impl eframe::App for &QuickBar {
             unsafe {
                 if let Some(last_hc) = hov_cell.as_ref() {
                     self.iproc.inject_qbar_event (last_hc.cell_id, HoverEnd);
+                    self.hov_active.clear();
                 }
                 hov_cell = None;
             }
@@ -721,6 +729,7 @@ impl eframe::App for &QuickBar {
                         } else {
                             //tracing::debug! ("hover-start .. cur: {:?}", &cur_cell.label);
                             self.iproc.inject_qbar_event (cur_cell.cell_id, HoverStart);
+                            self.hov_active.set();
                             self.defocus();
                         }
                         unsafe { hov_cell = Some (cur_cell.clone()) };
@@ -752,6 +761,7 @@ impl eframe::App for &QuickBar {
                 if let Some (lhc) = last_hc {
                     //tracing::debug! ("hover-end .. last: {:?}", &lhc.label);
                     self.iproc.inject_qbar_event (lhc.cell_id, HoverEnd);
+                    self.hov_active.clear();
                 }
                 // since we hovered out of the widget, we should give up focus too (if we had it)
                 self.defocus();

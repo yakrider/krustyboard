@@ -1,7 +1,6 @@
 #![allow (non_camel_case_types)]
 
 use std::sync::Arc;
-use derivative::Derivative;
 use crate::*;
 
 /*
@@ -13,13 +12,13 @@ ComboGen API Type-State machinery notes:
 */
 
 
-#[derive (Debug, Clone)] pub struct ComboGenSt_Init     { }
-#[derive (Debug, Clone)] pub struct ComboGenSt_Key      { key  : Key,         action : KbdEv_MapKey_T }
-#[derive (Debug, Clone)] pub struct ComboGenSt_MouseBtn { mbtn : MouseButton, action : MouseBtnEv_T }
-#[derive (Debug, Clone)] pub struct ComboGenSt_Wheel    { whl  : MouseWheel,  action : MouseWheelEv_T }
-#[derive (Debug, Clone)] pub struct ComboGenSt_QbarCell { cell : QbarCellId,  action : QbarCellEv_T }
+#[derive (Clone)] pub struct ComboGenSt_Init     { }
+#[derive (Clone)] pub struct ComboGenSt_Key      { key  : Key,         action : KbdEv_MapKey_T }
+#[derive (Clone)] pub struct ComboGenSt_MouseBtn { mbtn : MouseButton, action : MouseBtnEv_T }
+#[derive (Clone)] pub struct ComboGenSt_Wheel    { whl  : MouseWheel,  action : MouseWheelEv_T }
+#[derive (Clone)] pub struct ComboGenSt_QbarCell { cell : QbarCellId,  action : QbarCellEv_T }
 
-#[derive (Debug, Clone)] pub struct ComboGenSt_Inited   { pub bmk : BindingsMapKey }
+#[derive (Clone)] pub struct ComboGenSt_Inited   { pub bmk : BindingsMapKey }
 // ^^ The inited state holds the combo-maps-key .. the same structure as we would have as key in input bindings map
 // ^^ note above that the action field when default will make combo-gen that triggers on press, else a release trigger can be specified
 
@@ -45,9 +44,7 @@ impl ComboGenable for ComboGenSt_Inited {}
 
 
 /// Combo-Generator progressive state struct inner data
-//#[derive (Clone)]
-#[derive (Clone, Derivative)]
-#[derivative (Debug)]
+#[derive (Clone)]
 pub struct _ComboGen {
 
     /// Modifier keys that should be down to trigger this combo
@@ -66,7 +63,6 @@ pub struct _ComboGen {
     pub dbl_tap : bool,
 
     /// Optional condition to check before triggering this combo
-    #[derivative (Debug="ignore")]
     pub cond : Option<ComboCond>,
 
     /// Optional hash of a (sticky or latching) first-stroke-combo (fsc) that must be active for this combo to trigger. <br>
@@ -100,7 +96,7 @@ impl _ComboGen {
 
 
 /// Combo-Generator progressive state struct
-#[derive (Debug, Clone)]
+#[derive (Clone)]
 pub struct ComboGen <S: ComboGenSt = ComboGenSt_Init> {
 
     /// all the data that ComboGen actually holds through the construction states

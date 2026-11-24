@@ -2805,7 +2805,6 @@ dependencies = [
  "brightness",
  "colored",
  "cpal",
- "derivative",
  "derive_deref",
  "dirs",
  "eframe",

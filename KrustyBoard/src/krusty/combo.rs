@@ -101,7 +101,6 @@ impl ComboHashAtomic {
 
 
 
-#[derive ()]
 /// ComboValue is the 'value' part of the combos_map entry that holds the AF, the combo creation time, and the optional trigger condition
 pub(crate) struct ComboValue {
     _private : (),

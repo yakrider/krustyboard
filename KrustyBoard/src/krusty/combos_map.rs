@@ -31,7 +31,6 @@ struct ProcCVsResult {
 
 
 
-#[derive ()]
 /// holds the actual combo-map, and impls functionality on adding combos and matching/handling runtime combos
 pub struct CombosMap {
     // Note that we're using AtomicRefCell instead of Arc-RwLock because we should be doing all the building before
@@ -250,7 +249,7 @@ impl CombosMap {
                 (*c, cvs.iter() .filter (|cv| cv.cond.is_none() && !cv.is_fsc && !cv.dbl_tap) .count())
             } ) .filter (|(_,n)| *n > 1) .sorted_by_key (|(_,n)| *n) .collect_vec();
             info! ("## combos with multiple non-cond non-dbl-tap combo value entries each: {:?}", combos_w_mult_non_cond_cvs.len());
-            combos_w_mult_non_cond_cvs .iter() .for_each (|(c,n)| warn!("  n={n:?} : {c:?}"));
+            combos_w_mult_non_cond_cvs .iter() .for_each (|(c,n)| warn!("[  n={n:?} : {c:?}]"));
         } );
     }
 

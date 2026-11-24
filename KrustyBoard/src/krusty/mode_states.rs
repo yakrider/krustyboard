@@ -38,7 +38,6 @@ impl ModeState_T {
 
 
 
-#[derive (Debug)]
 /// ModeState representation for mode-flags (and any associated trigger keys they have)
 /// Note that key triggered mode-states are active ONLY while the assigned key is held down
 pub struct ModeState {
@@ -54,7 +53,6 @@ pub struct ModeState {
 
 
 
-#[derive (Debug)]
 /// Holds all the ModeStates together, common functionality is impld here
 pub struct ModeStates {
     _private : (),
@@ -120,35 +118,43 @@ impl ModeState {
         use crate::{EvProp_D::*, KbdEv_MapKey_T::*, ComboProc_D::*, EvCbFn_T::*};
         // first we'll prep any supplemental actions specific to different types of mode-state keys
         let mss_cba : AF = {
-            if      self.ms_t.is_l2()  { Arc::new ( move || k.ks.mode_states.some_l2_mode_active.set() ) }
+            if      self.ms_t.is_l2()    { Arc::new ( move || k.ks.mode_states.some_l2_mode_active.set() ) }
             else if self.ms_t.is_q1234() { Arc::new ( move || k.ks.mode_states.some_q1234_mode_active.set() ) }
             else { Arc::new ( || { } ) }
         };
+        // now lets prep the action action to exec (if not short circuited in inline checks)
+        let kdn_af = Arc::new ( move |ev:Event| {
+            if update_dbl_tap (&ev, &self.dbl_tap) {
+                k.ks.mode_states.some_mode_dbl_active.set();
+                blip_cursor(1);
+            }
+            self.down.set(); k.ks.mode_states.some_mode_state_active.set(); mss_cba();
+            k.ks.mouse.vwheel.spin_invalidated.set();
+            //tracing::debug! ("mode-key {:?} DOWN .. d:{} t:{}", self.ms_t, self.down.is_set() as u8, self.dbl_tap.is_set() as u8);
+
+            // we'll set modkey behavior to disable repeat by default (if caps is held) ..
+            // .. and for other cases, can set that selectively at combo declaration time
+            //if ks.mod_keys.caps.down.is_set() { self.consumed.set() }
+            // ^^ naah, not even this, there are combos we want to allow this
+        } );
         // now we can build the actual binding actions
-        // (note that these should be inline so the flags are certain to be set by the time combo-processing for this key happens)
+        // (note that we want flags set here to be available during combo proc .. but either inline or afq are still ok for that)
         let cb = EvCbFn_Inline ( Arc::new ( move |ev:Event| {
-            if self.down.is_clear() {
-                // i.e. not a repeat
-                if update_dbl_tap (&ev, &self.dbl_tap) {
-                    k.ks.mode_states.some_mode_dbl_active.set();
-                    blip_cursor(1);
-                }
-                self.down.set(); k.ks.mode_states.some_mode_state_active.set(); mss_cba();
-                k.ks.mouse.vwheel.spin_invalidated.set();
-                //tracing::debug! ("mode-key {:?} DOWN .. d:{} t:{}", self.ms_t, self.down.is_set() as u8, self.dbl_tap.is_set() as u8);
-
-                // we'll set modkey behavior to disable repeat by default (if caps is held) ..
-                // .. and for other cases, can set that selectively at combo declaration time
-                //if ks.mod_keys.caps.down.is_set() { self.consumed.set() }
-                // ^^ naah, not even this, there are combos we want to allow this
-
+            let is_repeat = if let EventDat::key_event {is_repeat, ..} = ev.dat { is_repeat } else { false };
+            let is_repeat = is_repeat || self.down.is_set();
+            // ^^ in this particular case, we want to disable 'repeats' even despite intervening kdns (which resets lower level is_repeat flag)
+            // (and checking the lower level flag makes it more robust against timing issues since we push the setting of flag to af-queue!)
+            if !is_repeat {
+                let kdn_af = kdn_af.clone();
+                k.iproc.afq_send (Box::new (move || { kdn_af(ev) }));
                 EvProc_Ds::new (EvProp_Continue, ComboProc_Enable)
             }
             else if self.consumed.is_clear() {
                 // so this is a repeat, but its not marked consumed, so we'll let it go through
+                // (note that this is checked inline here, despite consumed flag being set from afq AFs, but should be fine for its limited use cases)
                 EvProc_Ds::new (EvProp_Continue, ComboProc_Enable)
             } else {
-                // now finally are repeats that we can block
+                // finally, we have repeats with consumed flag set, and those we can block
                 EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
             }
         } ) );
@@ -168,9 +174,8 @@ impl ModeState {
             else if self.ms_t.is_q1234() { Arc::new ( move || k.ks.mode_states.refresh_q1234_mode_active_flag() ) }
             else { Arc::new ( || { } ) }
         };
-        // then build the actual binding actions
-        let ev_proc_ds = EvProc_Ds::new (EvProp_Continue, ComboProc_Enable);
-        let cb = EvCbFn_Inline ( Arc::new ( move |_| {
+        // then prep the full action
+        let kup_af = Arc::new ( move || {
             self.down.clear(); self.consumed.clear(); mss_cba();
             if self.dbl_tap.is_set() {
                 // we wanna call _dbl refresh-check only if it was set .. but must first clear it before we attempt the refresh
@@ -178,8 +183,11 @@ impl ModeState {
             }
             k.ks.mouse.vwheel.spin_invalidated.set();
             //tracing::debug! ("mode-key {:?} UP .. d:{} t:{}", self.ms_t, self.down.is_set() as u8, self.dbl_tap.is_set() as u8);
-            ev_proc_ds
-        } ) );
+        } );
+        // now we can bind the actions .. and these can be set queued directly ( esp as the ev-prop-directives are always the same)
+        // (note that if any substantial flag wrangling was done inline for k-dn, we'd want to have done this inline here too!)
+        let ev_proc_ds = EvProc_Ds::new (EvProp_Continue, ComboProc_Enable);
+        let cb = EvCbFn_Queued ( Arc::new ( move |_| kup_af() ) );
         // and finally we can actually bind the action
         if let Some(key) = self.key() {
             k.iproc.input_bindings .bind_kbd_event (key, KeyEventCb_KeyUp, EvCbEntry { ev_proc_ds, cb } );
@@ -205,18 +213,8 @@ impl ModeStates {
 
     pub fn instance() -> &'static ModeStates {
 
-        // we'll make each of our modestates be 'static references to OnceLock instances ..
+        // we'll make each of our modestates be 'static references via Box::leak ..
         // .. this allows us to pass each modestate into threads or AFs w/o having to make them clone
-
-        static MS_E : OnceLock <ModeState> = OnceLock::new();   // key :  E
-        static MS_D : OnceLock <ModeState> = OnceLock::new();   // key :  D
-        static MS_F : OnceLock <ModeState> = OnceLock::new();   // key :  F
-        static MS_R : OnceLock <ModeState> = OnceLock::new();   // key :  R
-        static MS_Q : OnceLock <ModeState> = OnceLock::new();   // key :  Q
-        static MS_1 : OnceLock <ModeState> = OnceLock::new();   // key :  1
-        static MS_2 : OnceLock <ModeState> = OnceLock::new();   // key :  2
-        static MS_3 : OnceLock <ModeState> = OnceLock::new();   // key :  3
-        static MS_4 : OnceLock <ModeState> = OnceLock::new();   // key :  4
 
         // further, since ModeStates contains not just these static instances but also flags we populate here,
         // we want to hold an instance of this struct itself to avoid calling instance() here creating separate sets of flags
@@ -227,15 +225,15 @@ impl ModeStates {
             ModeStates {
                 _private : (),
 
-                msE : MS_E .get_or_init (|| ModeState::new (msE, msE_dbl)),
-                msD : MS_D .get_or_init (|| ModeState::new (msD, msD_dbl)),
-                msF : MS_F .get_or_init (|| ModeState::new (msF, msF_dbl)),
-                msR : MS_R .get_or_init (|| ModeState::new (msR, msR_dbl)),
-                msQ : MS_Q .get_or_init (|| ModeState::new (msQ, msQ_dbl)),
-                ms1 : MS_1 .get_or_init (|| ModeState::new (ms1, ms1_dbl)),
-                ms2 : MS_2 .get_or_init (|| ModeState::new (ms2, ms2_dbl)),
-                ms3 : MS_3 .get_or_init (|| ModeState::new (ms3, ms3_dbl)),
-                ms4 : MS_4 .get_or_init (|| ModeState::new (ms4, ms4_dbl)),
+                msE : Box::leak (Box::new ( ModeState::new (msE, msE_dbl) )),
+                msD : Box::leak (Box::new ( ModeState::new (msD, msD_dbl) )),
+                msF : Box::leak (Box::new ( ModeState::new (msF, msF_dbl) )),
+                msR : Box::leak (Box::new ( ModeState::new (msR, msR_dbl) )),
+                msQ : Box::leak (Box::new ( ModeState::new (msQ, msQ_dbl) )),
+                ms1 : Box::leak (Box::new ( ModeState::new (ms1, ms1_dbl) )),
+                ms2 : Box::leak (Box::new ( ModeState::new (ms2, ms2_dbl) )),
+                ms3 : Box::leak (Box::new ( ModeState::new (ms3, ms3_dbl) )),
+                ms4 : Box::leak (Box::new ( ModeState::new (ms4, ms4_dbl) )),
 
                 some_l2_mode_active    : Flag::default(),
                 some_q1234_mode_active : Flag::default(),

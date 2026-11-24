@@ -100,6 +100,10 @@ pub fn update_dbl_tap (ev:&Event, dbl_flag:&Flag) -> bool {
     dbl_flag.store (is_dbl_tap);
     is_dbl_tap
 }
+/// utility sugar to check if key event is flagged as repeat
+pub fn check_rpt_key (ev:&Event) -> bool {
+    if let EventDat::key_event { is_repeat, .. } = ev.dat { is_repeat } else { false }
+}
 
 
 /// jiggle the cursor for a short duration as visual reminder of some state change etc
@@ -142,7 +146,6 @@ pub fn blip_cursor (n:isize) {
 
 /// KrustyState holds all our direct state flags, or encapsulating state objects like mode-states or modifier-keys collections
 // note that we def dont want this clonable (we'd rather clone its Arc than all underlying!)
-#[derive (Debug)]
 pub struct KrustyState {
     // having this disallows direct instantiation
     _private: (),

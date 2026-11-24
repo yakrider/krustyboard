@@ -36,7 +36,6 @@ winres = "0.1"
 [dependencies]
 strum = { version = "0.24", features = ["derive"] }
 strum_macros = "0.26"
-derivative = "2"
 atomic_refcell = "0.1"
 brightness = "0.5"
 futures = "0.3"

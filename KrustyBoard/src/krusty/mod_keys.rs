@@ -17,7 +17,6 @@ use crate::{*, ModKey::*, ComboProc_D::*, EvProp_D::*};
 
 
 /// All the supported modifier-keys (incl some w incomplete impl like rwin)
-#[allow (non_camel_case_types)]
 #[derive (Debug, Eq, PartialEq, Hash, Copy, Clone, EnumIter)]
 pub enum ModKey {
     no_mk,
@@ -54,7 +53,6 @@ impl TryFrom <ModKey> for KbdKey {
 
 
 /// CapsModKey holds the caps-lock key and its impl as the base for most l2/l3 functionality
-#[derive (Debug)]
 pub struct CapsModKey {
     _private : (),
     pub down     : Flag,    // physically down
@@ -64,29 +62,65 @@ pub struct CapsModKey {
 
 
 
-/// for composition of modkey behavior variations, we define a KeyHandling trait ..
-/// then keep a box-dyn of the right variant in the modkey struct ..
-/// it needs to be send/sync/'static for cross-thread usage, but shouldnt need to be cloned itself, hence just Box instead of Arc
-pub type KH = Box <dyn KeyHandling + Send + Sync + 'static>;
+
+
+// ModKey_Mgmt type determines how the particular modkey is internally managed
+// - passthrough .. simply monitors the state and lets the key events pass through (e.g. none currently)
+// - blocked     .. the key events are blocked at this level and never make it out externally (e.g. ralt )
+// - doubled     .. when double-tapped, they behave like single tapped, whereas single tapped are monitored but blocked (e.g. win)
+// - managed     .. full management .. track both physical and logical states
+//
+// note that we wont need any data in the variant objects, they are simply used as types to associate the behavior
+// (all of these ofc have impls for KeyHandling further down)
+//
+pub struct Handling_Passthrough;
+pub struct Handling_Blocked;
+pub struct Handling_Doubled;
+pub struct Handling_Managed;
+
+
+
+/// KeyHandling behavior variants
+/// .. note that these only handle the external logical state management .. some common physical etc mgmt is in the UnifModKey itself
+pub trait KeyHandling : Send + Sync {
+
+    // default for behavioral checks will be to return false, each mgmt-type can override to return true if appropriate
+    fn is_passthrough (&self) -> bool { false }
+    fn is_doubled     (&self) -> bool { false }
+    fn is_managed     (&self) -> bool { false }
+
+    // by default, no additional key up/down handling will be done, but each mgmt-type can define their own processing
+    fn handle_key_down (&self, _: &'static UnifModKey, _:KSR) { }
+    fn handle_key_up   (&self, _: &'static UnifModKey, _:KSR) { }
+
+    // by default, nothing for caps up/down either, but ModKey_Managed etc can define their own processing
+    fn proc_notice__caps_down (&self, _: &'static UnifModKey, _:KSR) { }
+    fn proc_notice__caps_up   (&self, _: &'static UnifModKey, _:KSR) { }
+
+}
+
+
 
 
 /// We'll used this as the common struct for all types of modkeys whether simple blocked TMKs or the complex SMKs
 /// (As with couple extra bytes of storage, we get to keep code close enough to switch easily between TMK/SMK e.g. for lwin)
 /// Unified-Modifier-Key is now used for all modkeys regardless of ModKey_Mgmt behavior variation (other than for the capslock key)
 // (for reference, we used to have a SyncedModKey for the fully managed type, and a TrackedModKey for all the others)
-#[derive (Debug)]
 pub struct UnifModKey {
     _private     : (),
 
-    pub mk       : ModKey,     // the mod-key enum associated with this mod-key struct
-    pub mk_dbl   : ModKey,     // the doubled mod-key enum associated with this mod-key struct
-    pub handling : KH,         // box dyn w handling behavior for this key (passthrough/blocked/doubled/managed)
+    pub mk       : ModKey,       // the mod-key enum associated with this mod-key struct
+    pub mk_dbl   : ModKey,       // the doubled mod-key enum associated with this mod-key struct
 
-    pub down        : Flag,    // physically down
-    pub active      : Flag,    // logically down to outside world
-    pub mngd_active : Flag,    // forced/latched down via code (e.g. for ctrl-wheel etc)
-    pub consumed    : Flag,    // used to suppress key-repeat and/or mask/suppress release events
-    pub dbl_tap     : Flag,    // marker that two presses came within dbl-tab window
+    // we'll hold a ref to the key-handling behavior of this modkey .. [passthrough, blocked, doubled, managed]
+    // and since we dont need to store any data, we'll just use &'static ref rather than keeping a in Box dyn
+    pub handling : &'static dyn KeyHandling,
+
+    pub down        : Flag,      // physically down
+    pub active      : Flag,      // logically down to outside world
+    pub mngd_active : Flag,      // forced/latched down via code (e.g. for ctrl-wheel etc)
+    pub consumed    : Flag,      // used to suppress key-repeat and/or mask/suppress release events
+    pub dbl_tap     : Flag,      // marker that two presses came within dbl-tab window
 
     // we'll also hold a pairing to the left/right counterpart if desired ..
     // .. this is intended to be populated once, right after post creation .. hence the AtomicRefCell
@@ -96,60 +130,9 @@ pub struct UnifModKey {
 
 
 
-/// ModKey_Mgmt type determines how the particular modkey is internally managed
-/// - passthrough .. simply monitors the state and lets the key events pass through (e.g. none currently)
-/// - blocked     .. the key events are blocked at this level and never make it out externally (e.g. ralt )
-/// - doubled     .. when double-tapped, they behave like single tapped, whereas single tapped are monitored but blocked (e.g. win)
-/// - managed     .. full management .. track both physical and logical states
-#[allow (non_camel_case_types)]
-#[derive (Debug, Eq, PartialEq, Hash, Copy, Clone)]
-pub enum ModKey_Mgmt {
-    MK_Mgmt_Passthrough,
-    MK_Mgmt_Blocked,
-    MK_Mgmt_Doubled,
-    MK_Mgmt_Managed,
-}
-
-// note that we wont need any data in the variant objects, they are simply used as types to associate the behavior
-
-#[derive (Debug)]
-pub struct ModKey_Passthrough;
-
-#[derive (Debug)]
-pub struct ModKey_Blocked;
-
-#[derive (Debug)]
-pub struct ModKey_Doubled;
-
-#[derive (Debug)]
-pub struct ModKey_Managed;
-
-
-/// KeyHandling behavior variants
-/// .. note that these only handle the external logical state management .. some common physical etc mgmt is in the UnifModKey itself
-pub trait KeyHandling : Debug {
-
-    fn handling_type (&self) -> ModKey_Mgmt ;
-
-    fn handle_key_down (&self, bmk: &'static UnifModKey, ks:KSR) -> EvProc_Ds;
-    fn handle_key_up   (&self, bmk: &'static UnifModKey, ks:KSR) -> EvProc_Ds;
-
-    // for caps up/down the default impl should do nothing, but ModKey_Managed etc can define their own processing
-    fn proc_notice__caps_down (&self, _: &'static UnifModKey, _:KSR) { }
-    fn proc_notice__caps_up   (&self, _: &'static UnifModKey, _:KSR) { }
-
-    // general behavioral queries can be satisfied here w/o the specific impls having to worry about them
-    fn is_managed (&self) -> bool { self.handling_type() == ModKey_Mgmt::MK_Mgmt_Managed }
-    fn is_doubled (&self) -> bool { self.handling_type() == ModKey_Mgmt::MK_Mgmt_Doubled }
-
-}
-
-
-
 
 
 /// Holds representation for all modifier keys together, interlinked functionality etc impld here
-#[derive (Debug)]
 pub struct ModKeys {
     // caps will be tracked for internal reference, and we'll assume we'll ALWAYS operate with caps-lock off
     // we'll also track all mod keys as syncd-modifier-keys, where we track the phys and logical states, as well as whether to mask their release
@@ -177,12 +160,10 @@ pub struct ModKeys {
 
 
 
-
 /// private utility fn to offload computation to the input-processor af-queue
 fn afq_send (action : EvCbFn_QueuedProc_T) {
     InputProcessor::instance().afq_send(action);
 }
-
 
 
 
@@ -192,14 +173,7 @@ impl ModKeys {
 
     pub fn instance() -> &'static ModKeys {
 
-        static UMK_RALT   : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_LWIN   : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_RWIN   : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_LALT   : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_LCTRL  : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_LSHIFT : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_RCTRL  : OnceLock <UnifModKey> = OnceLock::new();
-        static UMK_RSHIFT : OnceLock <UnifModKey> = OnceLock::new();
+        // note that we'll obtain static refs to the contents here by using Box::leak, and hold them for app lifetime
 
         static INSTANCE : OnceLock <ModKeys> = OnceLock::new();
 
@@ -212,14 +186,14 @@ impl ModKeys {
                 // ralt is fully blocked .. we'll typically use it as shift instead
                 // lwin/rwin are doubled, so their functionality is only activated on dbl-press
                 // the other modifier-keys are fully managed
-                ralt   : UMK_RALT   .get_or_init (|| UnifModKey::new ( ralt,   ralt_dbl,   Box::new(ModKey_Blocked) )),
-                lwin   : UMK_LWIN   .get_or_init (|| UnifModKey::new ( lwin,   lwin_dbl,   Box::new(ModKey_Doubled) )),
-                rwin   : UMK_RWIN   .get_or_init (|| UnifModKey::new ( rwin,   rwin_dbl,   Box::new(ModKey_Doubled) )),
-                lalt   : UMK_LALT   .get_or_init (|| UnifModKey::new ( lalt,   lalt_dbl,   Box::new(ModKey_Managed) )),
-                lctrl  : UMK_LCTRL  .get_or_init (|| UnifModKey::new ( lctrl,  lctrl_dbl,  Box::new(ModKey_Managed) )),
-                lshift : UMK_LSHIFT .get_or_init (|| UnifModKey::new ( lshift, lshift_dbl, Box::new(ModKey_Managed) )),
-                rctrl  : UMK_RCTRL  .get_or_init (|| UnifModKey::new ( rctrl,  rctrl_dbl,  Box::new(ModKey_Managed) )),
-                rshift : UMK_RSHIFT .get_or_init (|| UnifModKey::new ( rshift, rshift_dbl, Box::new(ModKey_Managed) )),
+                ralt   : Box::leak (Box::new ( UnifModKey::new ( ralt,   ralt_dbl,   &Handling_Blocked ) )),
+                lwin   : Box::leak (Box::new ( UnifModKey::new ( lwin,   lwin_dbl,   &Handling_Doubled ) )),
+                rwin   : Box::leak (Box::new ( UnifModKey::new ( rwin,   rwin_dbl,   &Handling_Managed ) )),
+                lalt   : Box::leak (Box::new ( UnifModKey::new ( lalt,   lalt_dbl,   &Handling_Managed ) )),
+                lctrl  : Box::leak (Box::new ( UnifModKey::new ( lctrl,  lctrl_dbl,  &Handling_Managed ) )),
+                lshift : Box::leak (Box::new ( UnifModKey::new ( lshift, lshift_dbl, &Handling_Managed ) )),
+                rctrl  : Box::leak (Box::new ( UnifModKey::new ( rctrl,  rctrl_dbl,  &Handling_Managed ) )),
+                rshift : Box::leak (Box::new ( UnifModKey::new ( rshift, rshift_dbl, &Handling_Managed ) )),
             };
 
             // now lets set up the appropriate pairs before we return
@@ -340,6 +314,7 @@ impl CapsModKey {
             self.down.set();
             if update_dbl_tap (ev, &self.dbl_tap) { blip_cursor(1) }
             ks.proc_notice__modkey_down(caps);
+            QuickBar::instance().handle_modkey_event (caps, true);
         }
     }
 
@@ -347,7 +322,8 @@ impl CapsModKey {
         //tracing::debug!("Caps UP : {:?}, inj: {:?}", _ev.key, _ev.injected);
         self.down.clear();
         self.dbl_tap.clear();
-        ks.proc_notice__modkey_up(caps)
+        ks.proc_notice__modkey_up(caps);
+        QuickBar::instance().handle_modkey_event (caps, false);
     }
 
 
@@ -359,11 +335,12 @@ impl CapsModKey {
         Self::clear_caps_lock_state();
 
         let ev_proc_ds = EvProc_Ds::new (EvProp_Stop, ComboProc_Enable);
+        // ^^ this enabling of combos on caps itself is used for activating 'ctrl' during caps-drag etc
 
-        let cb = EvCbFn_Inline ( Arc::new ( move |ev| { k.ks.mod_keys.caps .handle_key_down (k.ks, &ev); ev_proc_ds } ) );
+        let cb = EvCbFn_Queued ( Arc::new ( move |ev| { k.ks.mod_keys.caps .handle_key_down (k.ks, &ev) } ) );
         k.iproc.input_bindings .bind_kbd_event (CapsLock, KeyEventCb_KeyDown, EvCbEntry { ev_proc_ds, cb } );
 
-        let cb = EvCbFn_Inline ( Arc::new ( move |ev| { k.ks.mod_keys.caps .handle_key_up (k.ks, &ev); ev_proc_ds } ) );
+        let cb = EvCbFn_Queued ( Arc::new ( move |ev| { k.ks.mod_keys.caps .handle_key_up (k.ks, &ev) } ) );
         k.iproc.input_bindings .bind_kbd_event (CapsLock, KeyEventCb_KeyUp, EvCbEntry { ev_proc_ds, cb } );
     }
 
@@ -377,63 +354,43 @@ impl CapsModKey {
 // .. and only variations dealing w managing the external logical 'active' state should be in these
 
 /// passthrough keyhandling only tracks state with no other management
-impl KeyHandling for ModKey_Passthrough {
+impl KeyHandling for Handling_Passthrough {
+    fn is_passthrough (&self) -> bool { true }
 
-    fn handling_type(&self) -> ModKey_Mgmt { ModKey_Mgmt::MK_Mgmt_Passthrough }
-
-    fn handle_key_down (&self, bmk:&UnifModKey, _:KSR) -> EvProc_Ds {
-        bmk.active.set();
-        EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
-    }
-
-    fn handle_key_up (&self, bmk:&UnifModKey, _:KSR) -> EvProc_Ds {
-        bmk.active.clear();
-        EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
-    }
+    fn handle_key_down (&self, bmk:&UnifModKey, _:KSR) { bmk.active.set() }
+    fn handle_key_up   (&self, bmk:&UnifModKey, _:KSR) { bmk.active.clear() }
 
 }
 
 
 /// blocked modkey handling simply stops all propagation (physical states are tracked, but it should never be logically active)
-impl KeyHandling for ModKey_Blocked {
-
-    fn handling_type(&self) -> ModKey_Mgmt { ModKey_Mgmt::MK_Mgmt_Blocked }
-
-    fn handle_key_down (&self, _:&UnifModKey, _:KSR) -> EvProc_Ds {
-        EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
-    }
-
-    fn handle_key_up (&self, _:&UnifModKey, _:KSR) -> EvProc_Ds {
-        EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
-    }
-
+impl KeyHandling for Handling_Blocked {
+    // no overrides needed for this at all
 }
 
 
 /// doubled modkeys behave like regular when double-tapped, but single taps are monitored but blocked
-impl KeyHandling for ModKey_Doubled {
+impl KeyHandling for Handling_Doubled {
 
-    fn handling_type(&self) -> ModKey_Mgmt { ModKey_Mgmt::MK_Mgmt_Doubled }
+    fn is_doubled (&self) -> bool { true }
 
-    fn handle_key_down (&self, bmk:&'static UnifModKey, _:KSR) -> EvProc_Ds {
+    fn handle_key_down (&self, bmk:&'static UnifModKey, _:KSR) {
         if bmk.dbl_tap.is_set() {
             bmk.active.set(); bmk.consumed.clear();
             bmk.mk.key().press();
         }
-        EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
     }
 
-    fn handle_key_up (&self, bmk:&'static UnifModKey, _:KSR) -> EvProc_Ds {
+    fn handle_key_up (&self, bmk:&'static UnifModKey, _:KSR) {
         if bmk.active.is_set() {
             bmk.release_w_masking();
         }
-        EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
     }
 
 }
 
 /// key handling for fully managed modkeys .. check comments for details
-impl KeyHandling for ModKey_Managed {
+impl KeyHandling for Handling_Managed {
 
     // key-down management for the complex 'managed' modkey type
     // NOTE: given that kbds seem to have idiosyncrasies with what scancode vs vk codes they sent, we end up getting out of sync w
@@ -456,25 +413,26 @@ impl KeyHandling for ModKey_Managed {
     //   (so spawning here, even frivolously, does help keep hook-thread snappy, and w/o delaying the work much)
     // - sending to our af-queue ~~15-50us and queued task pickup ususally ~~50-100us ..
     //   (so even better, just send any (no-sleep) computation to the af-queue! .. faster, less overhead, and keeps sequential too)
+    //
+    // Further, to avoid re-entrancy exposure if we'd be flipping flags inline in hook thread while AFs are executing in AF-queue thread,
+    // we'd rather just have almost everything for mod-keys be sent off to afq thread too, just queued earlier than combo processing
 
-    fn handling_type(&self) -> ModKey_Mgmt { ModKey_Mgmt::MK_Mgmt_Managed }
+    fn is_managed(&self) -> bool { true }
 
-    fn handle_key_down (&self, bmk: &'static UnifModKey, ks:KSR) -> EvProc_Ds {
+    fn handle_key_down (&self, bmk: &'static UnifModKey, ks:KSR) {
         // we should clear the consumed flag, but not if mouse btns are down, so we'll just put mouse-btns state there
         //self.consumed.clear();
         bmk.consumed .store ( ks.mouse.lbtn.down.is_set() || ks.mouse.rbtn.down.is_set() );
 
         if ks.mod_keys.caps.down.is_clear() {
-            // caps isnt down (and its repeat filtered), so record it and let it through (or send replacment as detailed above)
+            // caps isnt down (and its repeat filtered), so record it and send replacment as detailed above
             bmk.active.set();
-            //thread::spawn (move || bmk.mk.key().press());
-            afq_send (Box::new (move || bmk.mk.key().press()));
+            bmk.mk.key().press();
         }
         // else if caps was down, we just block it
-        EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
     }
 
-    fn handle_key_up (&self, bmk: &'static UnifModKey, ks:KSR) -> EvProc_Ds {
+    fn handle_key_up (&self, bmk: &'static UnifModKey, ks:KSR) {
         // (note.. no more passing through of mod-keys, we'll instead send replacement ones if we need to (due to R/L sc-codes mismatch etc))
 
         // first off, we'll take care of pair managed flags
@@ -483,7 +441,7 @@ impl KeyHandling for ModKey_Managed {
         // .. (this is ofc, coz we only typically set mngd flag on left-of-pair, but still want it cleared when neither pair nor caps are down)
         if !ks.mod_keys.caps.down.is_set() && bmk.paired_mngd_active() && !bmk.paired_down() {
             if let Some(p) = bmk.paired() {
-                afq_send (Box::new (move || p.ensure_inactive()));
+                p.ensure_inactive();
             }
         }
 
@@ -493,16 +451,13 @@ impl KeyHandling for ModKey_Managed {
             if bmk.is_keyup_unified() && bmk.paired_down() {
                 // for shift (w/ keyup state unified), ONLY send up a keyup if the other key isnt down .. so do nothing, not even clear active
             } else {
-                afq_send ( Box::new (move || {
-                    bmk.release_w_masking();  // this checks/updates flags too
-                    if bmk.is_keyup_unified() { // and for up-unified, try and clear the other too
-                        if let Some(p) = bmk.paired() {
-                            if !p.down.is_set() && p.active.is_set() { p.release_w_masking(); }
-                    } }
-                } ) );
+                bmk.release_w_masking();  // this checks/updates flags too
+                if bmk.is_keyup_unified() { // and for up-unified, try and clear the other too
+                    if let Some(p) = bmk.paired() {
+                        if !p.down.is_set() && p.active.is_set() { p.release_w_masking(); }
+                } }
             }
         }
-        EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
     }
 
     fn proc_notice__caps_down (&self, bmk: &'static UnifModKey, _ks:KSR) {
@@ -513,7 +468,7 @@ impl KeyHandling for ModKey_Managed {
             bmk.consumed.set();
             // we want to release mod-key upon caps .. (unless it would interfere w/ switch alt-tab)
             if WinEventsListener::instance().fgnd_info.read().unwrap().exe != "Switche.exe" {
-                afq_send (Box::new (move || bmk.release_w_masking()));
+                bmk.release_w_masking();
             }
         }
     }
@@ -524,8 +479,8 @@ impl KeyHandling for ModKey_Managed {
         // (because each of the pair gets its own caps-up/dn notification)
         if bmk.mngd_active.is_set() {
             if bmk.active.is_set() && !bmk.down.is_set() {
-                afq_send (Box::new (move || bmk.ensure_inactive()));
-                // ^^ the ensure_inactive will also clear mngd_active flag when it gets executed
+                bmk.ensure_inactive();
+                // ^^ the ensure_inactive will also clear mngd_active flag
             } else {
                 // but even if we cant release now, e.g coz modkey is still down, we still want to clear mngd_active
                 bmk.mngd_active.clear();
@@ -543,8 +498,6 @@ impl KeyHandling for ModKey_Managed {
                 afq_send (Box::new (move || {
                     if bmk.down.is_set() && !bmk.active.is_set() {
                         bmk.mk.key().press(); bmk.active.set(); bmk.consumed.set();
-                        // if the key-up raced us between the check above and the press, undo it (else it'd never get released)
-                        if bmk.down.is_clear() { bmk.release_w_masking() }
                     }
                 } ) );
             } );
@@ -559,12 +512,10 @@ impl KeyHandling for ModKey_Managed {
 /// base impl for shared functionality among all mod-key types
 impl UnifModKey {
 
-    fn new (mk: ModKey, mk_dbl: ModKey, handling: KH) -> Self {
+    fn new (mk: ModKey, mk_dbl: ModKey, handling: &'static dyn KeyHandling) -> Self {
         UnifModKey {
             _private : (),
-            mk,
-            mk_dbl,
-            handling,
+            mk, mk_dbl, handling,
             down        : Flag::default(),
             active      : Flag::default(),
             mngd_active : Flag::default(),
@@ -587,38 +538,55 @@ impl UnifModKey {
     // so we'll want to let them through, only updating our tracking of external state (not our physical state)
 
     fn handle_key_down (&'static self, ev: Event, ks:KSR) -> EvProc_Ds {
+
         if ev.injected {
-            self.active.set();
+            afq_send (Box::new (|| self.active.set()));
             return EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
         }
+
         let repeat = if let EventDat::key_event {is_repeat, ..} = ev.dat { is_repeat } else { false };
         if repeat || self.down.is_set() {     // repeats are blocked w/o further processing
             return EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
         }
         //tracing::debug!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);
 
-        // now first lets do some common work (physical state etc) ..
-        self.down.set();
-        if update_dbl_tap (&ev, &self.dbl_tap) { blip_cursor(1) }
-        ks.proc_notice__modkey_down (self.mk);
+        afq_send (Box::new (move || {
+            // now first lets do some common work (physical state etc) ..
+            self.down.set();
+            if update_dbl_tap (&ev, &self.dbl_tap) { blip_cursor(1) }
+            ks.proc_notice__modkey_down (self.mk);
+            // then for external active state etc updates, we'll call the mgmt specific fns
+            self.handling.handle_key_down (self, ks);
+            QuickBar::instance().handle_modkey_event (self.mk, true);
+        } ) );
 
-        // then for external active state etc updates, we'll call the mgmt specific fns
-        self.handling.handle_key_down (self, ks)
+        // for modkeys, all but passthrough handled key-ups can be blocked
+        let ev_prop_d = if self.handling.is_passthrough() { EvProp_Continue } else { EvProp_Stop };
+
+        EvProc_Ds::new (ev_prop_d, ComboProc_Disable)
     }
 
 
     fn handle_key_up (&'static self, ev: Event, ks:KSR) -> EvProc_Ds {
         //tracing::debug!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);
         if ev.injected {
-            self.active.clear();
+            afq_send (Box::new (|| self.active.clear()));
             return EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
         }
-        // lets do some common work (physical state etc) ..
-        self.down.clear(); self.dbl_tap.clear();
-        ks.proc_notice__modkey_up (self.mk);
 
-        // then for external active state etc updates, we'll call the mgmt specific fns
-        self.handling.handle_key_up (self, ks)
+        afq_send (Box::new ( move || {
+            // lets do some common work (physical state etc) ..
+            self.down.clear(); self.dbl_tap.clear();
+            ks.proc_notice__modkey_up (self.mk);
+            // then for external active state etc updates, we'll call the mgmt specific fns
+            self.handling.handle_key_up (self, ks);
+            QuickBar::instance().handle_modkey_event (self.mk, false);
+        } ) );
+
+        // for modkeys, all but passthrough handled key-ups can be blocked
+        let ev_prop_d = if self.handling.is_passthrough() { EvProp_Continue } else { EvProp_Stop };
+
+        EvProc_Ds::new (ev_prop_d, ComboProc_Disable)
     }
 
 

@@ -162,16 +162,14 @@ impl WinGroups {
 
     pub fn instance() -> &'static WinGroups {
 
-        static WG_STATES : [OnceLock <WinGroup>; 4] = [
-            OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()
-        ];
         static INSTANCE : OnceLock <WinGroups> = OnceLock::new();
 
-        INSTANCE .get_or_init ( || {
-            let grps = WG_STATES .iter() .map (|wg| wg.get_or_init (WinGroup::new))
-                        .collect::<Vec<&WinGroup>>() .try_into() .unwrap();
-            WinGroups { grps }
-        } )
+        INSTANCE.get_or_init(|| {
+            let [wg1, wg2, wg3, wg4] = Box::leak (Box::new([
+                WinGroup::new(), WinGroup::new(), WinGroup::new(), WinGroup::new(),
+            ]));
+            WinGroups { grps: [wg1, wg2, wg3, wg4] }
+        })
     }
 
     pub fn grp_contains (&self, wg:WinGroups_E, hwnd:Hwnd) -> bool {

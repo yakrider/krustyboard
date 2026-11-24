@@ -2,7 +2,6 @@
 
 use std::{panic, thread};
 use std::os::raw::c_int;
-use std::sync::Arc;
 use std::sync::atomic::{Ordering, AtomicIsize, AtomicUsize, AtomicU32, AtomicU64};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::OnceLock;
@@ -90,9 +89,9 @@ pub struct InputProcessor {
     /// for queued callback types, send all input events (kbd/mouse) to same processing queue (w event args pre-packaged in it)
     input_af_queue : SyncSender <EvCbFn_QueuedProc_T>,
     /// queue depth and performance bookkeeping
-    afq_cur_len      : Arc <AtomicUsize>,
-    afq_peak_len     : Arc <AtomicUsize>,
-    afq_peak_exec_us : Arc <AtomicU64>,
+    afq_cur_len      : AtomicUsize,
+    afq_peak_len     : AtomicUsize,
+    afq_peak_exec_us : AtomicU64,
 
     /// cached last-kbd-event (digest) .. used for setting is_repeat flag for kbd events
     last_kbd_event   : AtomicU64,
@@ -111,17 +110,18 @@ impl InputProcessor {
     /// (.. and when initializing, starts the mpsc channel for kbd/mouse event actions too)
     pub fn instance () -> &'static InputProcessor {
 
-        static INSTANCE: OnceLock <InputProcessor> = OnceLock::new();
+        static INSTANCE: OnceLock <&'static InputProcessor> = OnceLock::new();
 
-        INSTANCE .get_or_init ( || {
+        *INSTANCE .get_or_init ( || {
 
             // we'll create and spawn our channel for kbd and mouse queued events, and get it started
             // (we expect queue drained asap, but we'll keep excess slots as wheel-events on spin can get quite bursty)
             // the processor will hold the sender to this queue for everyone to clone/use
+            // (the box-leak construction below is to allow sending metric counters into the worker thread w/o arc wraps etc)
 
             let (input_queue_sender, input_queue_receiver) = sync_channel::<EvCbFn_QueuedProc_T> (AFQ_CAPACITY);
 
-            let iproc = InputProcessor {
+            let iproc: &'static InputProcessor = Box::leak (Box::new (InputProcessor {
                 input_bindings   : Bindings::new(),
 
                 kbd_hook         : AtomicIsize::default(),
@@ -129,9 +129,9 @@ impl InputProcessor {
                 iproc_thread     : AtomicU32::default(),
 
                 input_af_queue   : input_queue_sender,
-                afq_cur_len      : Arc::new (AtomicUsize::default()),
-                afq_peak_len     : Arc::new (AtomicUsize::default()),
-                afq_peak_exec_us : Arc::new (AtomicU64::default()),
+                afq_cur_len      : AtomicUsize::default(),
+                afq_peak_len     : AtomicUsize::default(),
+                afq_peak_exec_us : AtomicU64::default(),
 
                 last_kbd_event   : AtomicU64::default(),
                 last_press_event : AtomicU64::default(),
@@ -139,14 +139,14 @@ impl InputProcessor {
 
                 last_click_event : AtomicU64::default(),
                 last_click_stamp : AtomicU32::default(),
-            };
+            }));
 
             // now lets start our processing thread
-            let (cur_len, peak_exec) = (iproc.afq_cur_len.clone(), iproc.afq_peak_exec_us.clone());
+            let (cur_len, peak_exec) = (&iproc.afq_cur_len, &iproc.afq_peak_exec_us);
             thread::spawn (move || {
                 utils::win_set_thread_dpi_aware();
                 // if this thread panics, we might potentially leave the pc unusable .. so we'd rather have the process quit
-                if panic::catch_unwind ( || {
+                let exec = || {
                     while let Ok(af) = input_queue_receiver.recv() {
                         cur_len.fetch_sub (1, Ordering::Relaxed);
                         let t0 = Instant::now();
@@ -154,7 +154,8 @@ impl InputProcessor {
                         let elapsed_us = t0.elapsed().as_micros() as u64;
                         peak_exec.fetch_max (elapsed_us, Ordering::Relaxed);
                     }
-                } ) .is_err() {
+                };
+                if panic::catch_unwind ( || exec() ) .is_err() {
                     error! ("PANIC in Input Processor AF Queue thread .. we gonna quit!");
                     std::process::exit(1);
                 }
@@ -350,11 +351,9 @@ impl InputProcessor {
                     if ev_proc_ds.ev_prop_d == EvProp_Undet { ev_proc_ds = epds; }
                 }
                 EvCbFn_Spawned(cb) => {
-                    //let cb = cb.clone();
                     thread::spawn (move || cb(event));
                 }
                 EvCbFn_Queued(cb) => {
-                    //let cb = cb.clone();
                     self.afq_send ( Box::new ( move || cb(event) ) );
                 }
             }
