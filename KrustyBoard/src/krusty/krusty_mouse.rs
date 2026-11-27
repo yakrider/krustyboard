@@ -46,6 +46,24 @@ impl MouseBtnState {
         }
     }
 
+    pub fn ensure_synced (&self) {
+        if self.pending.is_set() {
+            self.btn.press_release();
+        }
+        else if self.active.is_set() {
+            if self.consumed.is_set() { self.release_masked() }
+            else { self.btn.release(); }
+        }
+        else { }
+        // ^^ if its not even active, we dont need to do anything (presumably was blocked from going out already)
+        self.consumed.clear(); self.active.clear(); self.pending.clear();
+    }
+    pub fn release_masked (&self) {
+        // we used to do 'masked' released by finding least-reactive screen pixel to release at (!!)
+        // .. but should no longer be necessary (at least for switche as it started doing its own rbtn handling/suppression)
+        self.btn.release();
+    }
+
     // note: we intended to impl shared debounce logic for btns here, but after queued setup we see very few actual debounce issues
     // - plus, an actual decent debounce impl was getting complex, and would involve introducing new delays before sending out btn-events
     // .. so for now, we'll only leave these stubs here are reminder ..

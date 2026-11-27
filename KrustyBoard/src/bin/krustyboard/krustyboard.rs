@@ -72,13 +72,13 @@ enum FSC {
     /// Note that since this is on caps, any combos (for some latching-mode trigger etc) specifying this fsc should also specify caps)
     LatchInit = 0x77700001,
 
-    /// Fsc for rbn-x2-switching mode .. <br><br>
+    /// Fsc for rbtn-wheel-tabs-switching mode .. <br><br>
     /// Note that we're using this in a very un-orthodox manner, in that we dont intend to actually define combos w this.
     /// Instead, we'll use this in setting appropriate combo-conditionss. <br>
     /// Similarly, we dont expect this to have registered activation/clearing triggers or actions.
     /// Instead, we'll also activate/clear this fsc ourselves at appropriate points in the rbtn ctrl-tab/alt-tab choreography! <br><br>
     /// This allows for sharing mode-specific combos between fsc and non-fsc states, gated by combo-conds checking for this fsc.
-    X2_Wheel,
+    CapsRbtnWheel_Tabs,
 
     /// Quickbar fsc requires a quickbar-pre fsc
     QuickBarPre,
@@ -825,36 +825,16 @@ fn setup_mouse_right_btn (k:KR) {
             ks.in_right_btn_scroll_state.clear();
             ks.mod_keys.lalt.ensure_inactive();
             // ^^ for the new kr-driven rbtn-scroll, we want to make sure btn-rel sends alt-rel to activate the switching
-
             ks.mod_keys.lctrl.ensure_inactive();
             // ^^ we'll also do the same for caps-rbtn-scroll for ctrl-tab
-
-            if ks.mouse.rbtn.active.is_set() { RightButton.release() }
-            // ^^ this rel is only to suport sw-native rbtn-scroll .. for kr-driven, this will never happen anyway, so we'll let it be
-            // ^^ and it's here coz upon sw-native rbtn scroll, switche sends early rbtn-rel, so when we get this real one, we might be rbtn-inactive
-            // .. so catching this separately here lets us pass this through for switche (for cases its hook is behind us)
-            // (and lower down, for normal cases w rbtn inactive (coz maybe we suppressed it), we'll suppress the release)
+            ks.mouse.rbtn.pending.clear();
+            // ^^ shoudlnt really be the case, but for safety before the rbtn-sync call below
         }
-        else if ks.mouse.rbtn.pending.is_set() {
-            RightButton.press_release();
-        }
-        else if ks.mouse.rbtn.active.is_set() {
-            if ks.mouse.rbtn.consumed.is_set() { mouse_rbtn_release_masked() }
-            else { RightButton.release() }
-            // ^^ if it is active, we'll mask if its marked consumed ..
-            // (this is no longer used since switche started doing mouse-btn handling, but could be useful for other consumption cases)
-        }
-        else { } // if its not even active, we dont need to send a release (presumably we blocked the press going out)
-
-        // either way, we can now clear rbtn flags
-        ks.mouse.rbtn.consumed.clear(); ks.mouse.rbtn.active.clear(); ks.mouse.rbtn.pending.clear();
-
-        // finally, we'll also clear the x2-rbtn-wheel ctrl-tab fsc if active
-        //if ks.sticky_first_stroke.check_match (FSC::X2_Wheel.ch()) {
-        //    ks.clear_cur_sticky_fsc()
-        //} //--> the sticy has been disabled
+        ks.mouse.rbtn.ensure_synced();
+        // ^^ will ensure flags are properly set, releases will go out if needed etc
     } ) }
     // we'll setup global wildcard combo (so rbtn never gets stuck)
+    // (NOTE however, that if fscs define a rbtn-rel combo, wildcards wont help, so they must do their own cleanups!!)
     k.cm .add_combo ( cg().mbtn(RightButton).rel().wcma().wcsa(),  ag().af (gen_af_rbtn_release (k.ks)) );
 
 
@@ -902,15 +882,6 @@ fn setup_middle_and_xbtn_combos (k:KR) {
                 if k.wel.fg_eval (check_switche_fgnd) {
                     return
                 }
-                // else we want to use rbtn held x2 for tab-switching ..
-                // .. but for easier ergo (since x2 btn is stiff), we want to enter a sticky fsc mode (so we wont have to keep it held down)
-                // .. (we intend for this sticky to be cleared upon rbtn release, and not x2 release!)
-                //
-                //if k.ks.mouse.rbtn.down.is_set() {
-                //    k.ks.activate_sticky_fsc (FSC::X2_Wheel.ch());
-                //    return
-                //} //--> disabled since we never use it after having the qbar, and might as well use the side btn in qbar itself instead
-                //
                 // otherwise, we still wont send out a press now, but we'll mark it pending for later
                 k.ks.mouse.mbtn.pending.set();
             } )
@@ -1666,9 +1637,9 @@ fn setup_switche_alt_tab (k:KR) {
     k.cm .add_combo ( cg() .k(Q) .m(caps) .c(switche_fgnd()),   ag().k(Escape) );     // caps-q -> Escape
 
 
-    // we'll separately setup wheel behavior when switche is in fgnd (other conditionals for rbtn-wheel, x2-wheel etc are elsewhere)
+    // we'll separately setup wheel behavior when switche is in fgnd (other conditionals for rbtn-wheel, caps-rbtn-wheel etc are elsewhere)
     let cc : ComboCond = Arc::new ( |ks, _ev, fg| {
-        check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match (FSC::X2_Wheel.ch())
+        check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs.ch())
     } );
 
     // regular or alt- wheel can send shift-up/down for non-block-lim nav .. this makes wheel work outside switche window
@@ -1803,7 +1774,7 @@ fn setup_switch_windows_rbtn_scroll (k:KR) {
         ks.mouse.rbtn.down.is_set() &&
             ( k.wel.fg_eval(check_switche_fgnd) ||
                 ( !ks.mouse.x2btn.down.is_set() &&
-                    !ks.sticky_first_stroke.check_match (FSC::X2_Wheel.ch()) &&
+                    !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs.ch()) &&
                     !ks.sticky_first_stroke.check_match (FSC::QuickBar.ch())
             ) )
     } );
@@ -2136,31 +2107,33 @@ fn setup_caps_tab_popup_sfsc (k:KR) {
 
 
 
-fn setup_caps_rbtn_mbtn_ctrl_tab (k:KR) {
+fn setup_caps_rbtn_wheel_tabs_sfsc (k:KR) {
     // Given the setup for rbtn-scroll window switching, we'll piggyback on that flag for tab-switching with caps-rbtn-scroll
-    // and for this, we'll enable the same behavior whether caps is held or x2 is held
 
-    // re the complex combo-cond gating this below .. we've setup x2-rbtn-wheel to do ctrl-tab (cf rbtn-wheel for alt-tab) ..
-    // .. but the x2 btn was found to be too stiff, so additionally, we wanted a fsc mode to be activated upon first x2-press w rbtn-down
-    // .. and since the co-ordination between these states is complex, we're just adding the fscs options into the same combo-cond
+    // re the complex combo-cond gating this below .. we've setup caps-rbtn-wheel to do ctrl-tab (cf rbtn-wheel for alt-tab) ..
+    // .. but since we have regular rbtn-wheel doing switche alt-tab, there's complex coordination here, hence the fscs and the conds
     // .. (instead of the typical expectation of defining combos w the fscs specified in them)
 
+    // note that sticky-fscs that activate with caps/modkey down, auto deactivate upon caps/modkey release (and this sfc activates w caps pressed)
+    // and we could let rbtn-scroll state auto clear by default rbtn-rel handling, but since we want to exit fsc, we'll define our own rbtn-rel
+    // (and upon defining our fsc rbtn-rel, the general wildcarded rel wont trigger, so we'll handle all rbtn-rel cleanup there too)
+
+    let fsc = FSC::CapsRbtnWheel_Tabs.ch();
     let wel = k.wel;
-    let cc = ks_cond (|ks| {
+    let cc = ks_cond ( move |ks| {
         // we need rbtn down but dont want to overlay ctrl-tab if we're already doing alt-tab
         ks.mouse.rbtn.down.is_set()
             && !wel.fg_eval(check_switche_fgnd)
             && ( ks.mod_keys.caps.down.is_set()
-                || ks.mouse.x2btn.down.is_set()
-                || ks.sticky_first_stroke.check_match (FSC::X2_Wheel.ch()))
+                || ks.sticky_first_stroke.check_match (fsc))
     } );
 
     fn gen_rbtn_wheel_af (dir_is_bkwd:bool, k:KR) -> AF {
         Arc::new ( move || {
-            k.ks.mouse.rbtn.pending.clear(); k.ks.mouse.mbtn.pending.clear(); k.ks.mouse.x2btn.pending.clear();
-            k.ks.activate_sticky_fsc (FSC::X2_Wheel.ch());    // <- this will clear upon rbtn or caps release
-            k.ks.in_right_btn_scroll_state.set();
-            k.ks.mod_keys.lctrl.ensure_active();
+            k.ks.mouse.rbtn.pending.clear(); k.ks.mouse.mbtn.pending.clear();
+            k.ks.activate_sticky_fsc (FSC::CapsRbtnWheel_Tabs.ch());   // <- this will clear upon rbtn or caps release
+            k.ks.in_right_btn_scroll_state.set();                      // <- this piggybacks rbtn-scroll mechanism ..
+            k.ks.mod_keys.lctrl.ensure_active();                       // .. which ensures ctrl-rel on caps-up etc
             if !dir_is_bkwd {
                 Shift.press(); Tab.press_release(); Shift.release();
             } else { Tab.press_release() }
@@ -2170,6 +2143,18 @@ fn setup_caps_rbtn_mbtn_ctrl_tab (k:KR) {
     k.cm .add_combo ( cg().whl().bkwd()          .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (true,  k)) );
     k.cm .add_combo ( cg().whl().frwd() .m(caps) .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (false, k)) );
     k.cm .add_combo ( cg().whl().bkwd() .m(caps) .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (true,  k)) );
+
+    // we'll also want to set up an exit from fsc and tab activation upon exit
+    // .. and since we're intercepting rbtn-rel, we'll want to do more safety cleanup that rbtn-rel would do
+    let exit_af = Arc::new ( move || {
+        k.ks.clear_cur_sticky_fsc();
+        k.ks.mod_keys.lctrl.ensure_inactive();  // <- so the ctrl-tab activates upon rbtn-rel
+        // the rest below are mostly just for safety .. clearing out what rbtn rel usually might have
+        k.ks.in_right_btn_scroll_state.clear();
+        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mouse.rbtn.ensure_synced();
+    } );
+    k.cm .add_combo ( cg().mbtn(RightButton).rel().wcma().wcsa() .fsc(fsc),  ag().af (exit_af) );
+
 
 }
 
@@ -2856,7 +2841,7 @@ fn setup_quick_bar (k:KR) {
     let pre_cond = ks_cond (|ks| {
         ks.mouse.lbtn.down.is_set() &&
             // hmm !check_switche_fgnd(wel) &&
-            !ks.sticky_first_stroke.check_match(FSC::X2_Wheel.ch())
+            !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs.ch())
     } );
     let pre_cond = || pre_cond.clone();
     k.cm .register_combo_sticky_first_stroke ( fsc_pre,  cg().mbtn(RightButton) .c(pre_cond()) );
@@ -2864,7 +2849,7 @@ fn setup_quick_bar (k:KR) {
 
     // next, we can setup the second step (lbtn-dn -> rbtn-dn)
     let cond = ks_cond (|ks| {
-        ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match(FSC::X2_Wheel.ch())
+        ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs.ch())
     } );
     let cond = || cond.clone();
     k.cm .register_combo_sticky_first_stroke ( fsc,  cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc_pre) );
@@ -2884,6 +2869,15 @@ fn setup_quick_bar (k:KR) {
     } );
     //k.cm .add_combo ( cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc),  ag().af (trigger_af) );
     k.cm .add_combo ( cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc_pre),  ag().af (trigger_af) );
+
+    // but if we dont get to the second step, let set the fsc to at least clear up upon rbtn release
+    let abandon_af = Arc::new ( move || {
+        k.ks.clear_cur_sticky_fsc();
+        // the rest below are mostly just for safety .. clearing out what rbtn rel usually might have
+        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mod_keys.lctrl.ensure_inactive();
+        k.ks.in_right_btn_scroll_state.clear(); k.ks.mouse.rbtn.ensure_synced();
+    } );
+    k.cm .add_combo ( cg().mbtn(RightButton).rel() .wcma().wcsa() .fsc(fsc_pre),  ag().af (abandon_af) );
 
 
 
@@ -2918,29 +2912,15 @@ fn setup_quick_bar (k:KR) {
         //k.qbar.hide(false);
         // ^^we'll let the fsc cleared event af do the hiding .. (which will respect the persist flag too)
         // the rest below are mostly just for safety .. clearing out what rbtn rel usually might have
-        k.ks.mod_keys.lalt.ensure_inactive();
-        k.ks.mod_keys.lctrl.ensure_inactive();
-        k.ks.in_right_btn_scroll_state.clear();
-        if k.ks.mouse.rbtn.active.is_set() { RightButton.release() }
-        k.ks.mouse.rbtn.active.clear(); k.ks.mouse.rbtn.pending.clear();
+        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mod_keys.lctrl.ensure_inactive();
+        k.ks.in_right_btn_scroll_state.clear(); k.ks.mouse.rbtn.ensure_synced();
     } );
-    k.cm .add_combo ( cg().mbtn(RightButton).rel() .fsc(fsc),  ag().af (exit_af) );
+    k.cm .add_combo ( cg().mbtn(RightButton).rel() .wcma().wcsa() .fsc(fsc),  ag().af (exit_af) );
 
 
     // and if we get kicked out of this state by anything else, we still want to hide the quick-bar
     let fsc_clear_af = Arc::new ( move || k.qbar.handle_invocation_clear() );
     k.cm.register_af_sticky_first_stroke_cleared (fsc, fsc_clear_af);
-
-
-    // // if there's a x2 click during this mode, we'll make it persistent .. i.e can release rbtn without qb closing
-    // // (the next rbtn-rel whether inside/outside will close it .. so will any caps/mod-rel etc that clears the fsc)
-    // let persist_af = Arc::new ( move || {
-    //     k.qbar.set_persistent();
-    //     k.ks.clear_cur_sticky_fsc();   // after that we can clear out fsc
-    // } );
-    // k.cm .add_combo ( cg().mbtn(X2Button) .fsc(fsc),  ag().af (persist_af) );
-    // --> disabling this as the 'qbar drag' cell in the qbar itself is a much more ergo way to do the persist
-    //     .. plus this way we can free up the x2 to be used in the qbar cells during transient mode as well!
 
 
     // finally, we'll setup the wheels for this fsc by default here to just re-broadcast the wheels ..
@@ -3101,7 +3081,7 @@ pub fn setup_krusty_board (k:KR) {
     setup_caps_tab_sfsc (k);
     setup_caps_tab_popup_sfsc (k);
 
-    setup_caps_rbtn_mbtn_ctrl_tab (k);
+    setup_caps_rbtn_wheel_tabs_sfsc (k);
 
 
     // and some two-stroke combos with sticky or latching first-strokes (sfsc/lfsc)

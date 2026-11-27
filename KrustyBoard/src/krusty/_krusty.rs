@@ -178,6 +178,9 @@ pub struct KrustyState {
     /// the active first-stroke for latching two-stroke-combos .. will clear only when clear-latches is triggered
     pub latching_first_stroke : ComboHashAtomic,
 
+    /// typically we'd clear any active fsc upon release of modkey or caps, but apps could disable it if they want (e.g. for a qbar fsc)
+    pub fsc_clear_on_mk_rel : Flag,
+
 }
 
 
@@ -252,6 +255,7 @@ impl KrustyState {
 
                 sticky_first_stroke   : ComboHashAtomic::default(),
                 latching_first_stroke : ComboHashAtomic::default(),
+                fsc_clear_on_mk_rel   : Flag::new(true),
             }
         )
     }
@@ -271,7 +275,7 @@ impl KrustyState {
 
         // only after the regular updates etc are finished, do we want to check for any fsc actions
         // (this lines up w how combos proc is done after bindings are executed, and ensures flags are updated)
-        if !self.mod_keys.some_mk_down() { self.clear_cur_sticky_fsc() }
+        if !self.mod_keys.some_mk_down() && self.fsc_clear_on_mk_rel.is_set() { self.clear_cur_sticky_fsc() }
     }
 
 
@@ -317,6 +321,8 @@ impl KrustyState {
         let last_sfsc = self.sticky_first_stroke.get();
         if fsc != last_sfsc {
             //tracing::debug! ("activating sticky fsc: {:?}", fsc);
+            self.fsc_clear_on_mk_rel.store (self.mod_keys.some_mk_down());
+            // ^^ if any modkey was active when activating an sfsc, it'll be auto set to clear upon modkey release!
             self.sticky_first_stroke.store(fsc);
             Cursors::instance().apply_sfsc();
             if !last_sfsc.is_empty() {
