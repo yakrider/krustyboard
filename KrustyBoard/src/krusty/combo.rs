@@ -1,10 +1,23 @@
-#![allow (non_camel_case_types, non_upper_case_globals)]
+#![allow (non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::*;
+
+
+
+
+#[derive (Eq, PartialEq, Hash, Copy, Clone)]
+/// represents the actual Combo, and impls generation from ComboGens (to store in combo-map) or from active states-flags
+pub struct Combo {
+    _private:(),
+    pub bmk : BindingsMapKey,
+    pub first_stroke : ComboHash,
+    pub states_bits  : ComboStatesBits,
+    pub wc_mask_bits : ComboWildcardsMask,
+}
 
 
 
@@ -15,17 +28,66 @@ use crate::*;
 // adds up to .. (1 + 4*2 + 4 + 5) * 2  =  18*2  =  36
 // debug printout sample : [C.AčSW.AčSW.EDFR.Q1234.C.AčSW.AčSW.EDFR.Q1234]
 // (note that l/r unspecified keys (ctrl/alt/shift/win) get mapped out to l/r/lr expansions, so mod-key-bits only need the l/r bits)
+//
+#[derive (Debug, Default, Copy, Clone, Eq, PartialEq, Hash)]
+pub struct ComboStatesBits (u64);
 
 
 
-#[derive (Eq, PartialEq, Hash, Copy, Clone)]
-/// represents the actual Combo, and impls generation from ComboGens (to store in combo-map) or from active states-flags
-pub struct Combo {
-    _private:(),
-    pub bmk : BindingsMapKey,
-    pub first_stroke : ComboHash,
-    pub states_bits  : u64,
-    pub wc_mask_bits : u64,
+
+#[derive (Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub struct ComboWildcardsMask (u64);
+
+
+impl ComboWildcardsMask {
+    pub fn NONE () -> Self { Self (u64::MAX) }
+    pub fn is_NONE (&self) -> bool { self.0 == u64::MAX }
+    pub fn inverted (bits:u64) -> Self { Self (u64::MAX ^ bits ) }
+}
+impl std::default::Default for ComboWildcardsMask {
+    fn default() -> Self { Self (u64::MAX) }
+}
+
+
+
+
+/// ComboHash is a simple new-type containing the hash value of the combo
+#[derive (Default, Copy, Clone, Eq, PartialEq, Hash)]
+pub struct ComboHash (u64);
+
+impl ComboHash {
+    pub fn wrapped (hash:u64) -> ComboHash { ComboHash(hash) }
+    pub fn is_empty (&self) -> bool { self.0 == 0 }
+}
+impl std::fmt::Debug for ComboHash {
+    fn fmt (&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write! (f, "Fsc(0x{:X})", &self.0)
+    }
+}
+
+
+
+/// ComboHash-Atomic holds a ComboHash value atomically
+#[derive (Debug, Default)]
+pub struct ComboHashAtomic ( AtomicU64 );
+
+impl ComboHashAtomic {
+    pub fn get (&self) -> ComboHash {
+        ComboHash ( self.0 .load (Ordering::Relaxed) )
+    }
+    pub fn is_empty (&self) -> bool {
+        self.get().is_empty()
+    }
+
+    pub fn check_match <ICH> (&self, ch:ICH) -> bool where ICH : Into<ComboHash> {
+        self.get() == ch.into()
+    }
+    pub fn store (&self, ch:ComboHash) {
+        self.0 .store (ch.0, Ordering::Relaxed)
+    }
+    pub fn clear (&self) {
+        self.0 .store (ComboHash::default().0, Ordering::Relaxed)
+    }
 }
 
 
@@ -66,40 +128,6 @@ pub fn ev_cond <EVFN> (evfn:EVFN) -> ComboCond
 
 
 
-/// ComboHash is a simple new-type containing the hash value of the combo
-#[derive (Debug, Default, Copy, Clone, Eq, PartialEq, Hash)]
-pub struct ComboHash (u64);
-
-impl ComboHash {
-    pub fn wrapped (hash:u64) -> ComboHash { ComboHash(hash) }
-    pub fn is_empty (&self) -> bool { self.0 == 0 }
-}
-
-
-/// ComboHash-Atomic holds a ComboHash value atomically
-#[derive (Debug, Default)]
-pub struct ComboHashAtomic ( AtomicU64 );
-
-impl ComboHashAtomic {
-    pub fn get (&self) -> ComboHash {
-        ComboHash ( self.0 .load (Ordering::Relaxed) )
-    }
-    pub fn is_empty (&self) -> bool {
-        self.get().is_empty()
-    }
-    pub fn check_match (&self, ch:ComboHash) -> bool {
-        self.get() == ch
-    }
-    pub fn store (&self, ch:ComboHash) {
-        self.0 .store (ch.0, Ordering::Relaxed)
-    }
-    pub fn clear (&self) {
-        self.0 .store (ComboHash::default().0, Ordering::Relaxed)
-    }
-}
-
-
-
 
 /// ComboValue is the 'value' part of the combos_map entry that holds the AF, the combo creation time, and the optional trigger condition
 pub(crate) struct ComboValue {
@@ -107,6 +135,9 @@ pub(crate) struct ComboValue {
 
     /// The timestamp Instant of creation .. useful for sorting
     pub(crate) stamp : Instant,
+
+    /// Any wildcard mask for the combo is also tucked here at storage time (for match time disambiguation)
+    pub(crate) wc_mask : ComboWildcardsMask,
 
     /// The action function to be executed when this combo triggers
     pub(crate) af : AF,
@@ -119,16 +150,14 @@ pub(crate) struct ComboValue {
 
     /// The no_rpt flag when enabled, suppresses activation of this combo for triggering key-repeats
     pub(crate) no_rpt : bool,
-
-    /// The is_fsc flag is simply a marker for latching/sticky first-stroke registration AFs .. only used for info-printout analysis
-    pub(crate) is_fsc : bool,
 }
 
 impl ComboValue {
-    fn new (af:AF, cond:Option<ComboCond>, dbl_tap:bool, no_rpt:bool, is_fsc:bool) -> ComboValue {
-        ComboValue { _private:(), stamp:Instant::now(), af, cond, dbl_tap, no_rpt, is_fsc }
+    fn new (wc_mask:ComboWildcardsMask, af:AF, cond:Option<ComboCond>, dbl_tap:bool, no_rpt:bool) -> ComboValue {
+        ComboValue { _private:(), stamp:Instant::now(), wc_mask, af, cond, dbl_tap, no_rpt }
     }
 }
+
 
 
 
@@ -140,22 +169,22 @@ impl Combo {
     // ^^ no new fn, as we only want to gen combos via gen_combos which does a bunch of proc first
 
     pub(crate) fn has_wildcards (&self) -> bool {
-        self.wc_mask_bits < u64::MAX
+        !self.wc_mask_bits.is_NONE()
     }
     pub(crate) fn strip_wildcards (&self) -> Combo {
-        Combo { wc_mask_bits: u64::MAX, ..*self }
+        Combo { wc_mask_bits: ComboWildcardsMask::NONE(),  ..*self }
     }
-    pub(crate) fn check_wildcard_eqv (&self, c:&Combo) -> bool {
-        self.wc_mask_bits & c.states_bits == self.states_bits
+    pub(crate) fn check_wildcard_eqv (&self, states_bits : ComboStatesBits) -> bool {
+        self.wc_mask_bits.0 & states_bits.0 == self.states_bits.0
     }
 
 
     /// generate the combo bit-map for the current runtime state (incl the active key and ks state flags)
     pub(crate) fn gen_cur_combo (bmk:BindingsMapKey, ks:KSR) -> Combo {
         // note: this is in runtime hot-path .. (unlike the make_combo_*_states_bitmap fns used while building combos-table)
-        let wc_mask_bits = u64::MAX;
+        let wc_mask_bits = ComboWildcardsMask::NONE();
         let first_stroke = ComboHash::default();
-        let states_bits = {
+        let states_bits = ComboStatesBits (
             // first the key-down states for caps, mod-keys, and mode-state-keys
             [ ks.mod_keys.caps.down.is_set() ] .into_iter()
             .chain ( ks.mod_keys.ordered_unif_modkeys()    .map (|mk| mk.down.is_set()) )
@@ -166,7 +195,7 @@ impl Combo {
             .chain ( ks.mode_states.ordered_mode_states()  .map (|ms| ms.dbl_tap.is_set()) )
             // we'll progressively shift the bits and pack them into a u64
             .enumerate() .fold ( 0, |a, (ei,e)| a | ((e as u64) << (ei as u8)) )
-        };
+        );
         Combo { _private:(), bmk, states_bits, wc_mask_bits, first_stroke }
     }
     pub (crate) fn gen_fsc_combo (combo:&Combo, first_stroke:ComboHash) -> Combo {
@@ -269,7 +298,8 @@ impl Combo {
                     (acc_w, acc_b)
                 } )
             };
-            let wc_mask_bits = u64::MAX ^ wc_bits;
+            let wc_mask_bits = ComboWildcardsMask::inverted (wc_bits);
+            let states_bits = ComboStatesBits (states_bits);
             Combo { _private:(), bmk:cg.get_bmk(), first_stroke:cg.dat.first_stroke, states_bits, wc_mask_bits }
         }
 
@@ -352,7 +382,7 @@ impl Combo {
     }
 
 
-    pub(crate) fn gen_fsc_hash (cg:&CG, ks:KSR) -> ComboHash {
+    pub fn gen_fsc_hash (cg:&CG, ks:KSR) -> ComboHash {
         // gen combos will generate a bunch of l/r expanded combos, but for matching up a first-stroke, we just need one shared truth
         let hash = Self::gen_combos (Self::finalize_combo_gen (cg.clone(), ks), ks) .first() .map (|c| {
             use std::hash::*;
@@ -364,7 +394,7 @@ impl Combo {
     }
 
     /// Generate one or more combos/combo-value entries from this ComboGen (w/ key-dwn consuming behavior as specified during construction)
-    pub(crate) fn gen_combo_entries (cg:CG, ag:AG, is_fsc:bool, ks:KSR) -> Vec<(Combo, ComboValue)> {
+    pub(crate) fn gen_combo_entries (cg:CG, ag:AG, ks:KSR) -> Vec<(Combo, ComboValue)> {
         let cg = Self::finalize_combo_gen (cg, ks);
         let af = Self::gen_af (&ag, Some(&cg), ks);
         let cond = cg.dat.cond.clone();
@@ -372,11 +402,13 @@ impl Combo {
         let no_rpt = cg.dat.repeat_suppressed;
 
         Self::gen_combos (cg, ks) .into_iter() .map ( |c|
-            (c, ComboValue::new (af.clone(), cond.clone(), dbl_tap, no_rpt, is_fsc))
+            (c, ComboValue::new (c.wc_mask_bits, af.clone(), cond.clone(), dbl_tap, no_rpt))
         ) .collect()
     }
 
 }
+
+
 
 
 
@@ -397,11 +429,11 @@ impl std::fmt::Debug for ComboColorized<'_> {
                     c.to_string() + &sp.dimmed().to_string()
                 } ) .collect::<String>()
         }
-        let mask_str = if self.0.wc_mask_bits != u64::MAX {
-            bits_str (self.0.wc_mask_bits ^ u64::MAX)
+        let mask_str = if !self.0.wc_mask_bits.is_NONE() {
+            bits_str (self.0.wc_mask_bits.0 ^ ComboWildcardsMask::NONE().0)
         } else { "".into() };
 
-        let states_str = bits_str (self.0.states_bits);
+        let states_str = bits_str (self.0.states_bits.0);
         let bmk = format! ("{:?}", &self.0.bmk).magenta();
         let fsc = format! ("{:X}", &self.0.first_stroke.0);
         let fsc = if fsc.len() > 1 { fsc } else { "".into() };

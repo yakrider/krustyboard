@@ -5,7 +5,7 @@ use crate::*;
 
 /*
 ComboGen API Type-State machinery notes:
-    - ComboGen has states for combo-gen-[w-key, w-mbtn, w-wheel, w-qcell] ...
+    - ComboGen has states for combo-gen-[w-key, w-mbtn, w-wheel, w-qcell, w-fsc-ev] ...
     - we'd like the defaults on combo-gen to be press etc and directly buildable, but also have it be modifiable to rel etc before we build
     - this overlapping distribution of methods is best served by having groups of methods in traits that we impl for the states
     - and hence, we'll impl them as parameterized generic type-states
@@ -17,6 +17,7 @@ ComboGen API Type-State machinery notes:
 #[derive (Clone)] pub struct ComboGenSt_MouseBtn { mbtn : MouseButton, action : MouseBtnEv_T }
 #[derive (Clone)] pub struct ComboGenSt_Wheel    { whl  : MouseWheel,  action : MouseWheelEv_T }
 #[derive (Clone)] pub struct ComboGenSt_QbarCell { cell : QbarCellId,  action : QbarCellEv_T }
+#[derive (Clone)] pub struct ComboGenSt_FSC      { fsc  : ComboHash,   sticky : bool,  cleared : bool }
 
 #[derive (Clone)] pub struct ComboGenSt_Inited   { pub bmk : BindingsMapKey }
 // ^^ The inited state holds the combo-maps-key .. the same structure as we would have as key in input bindings map
@@ -30,6 +31,7 @@ impl ComboGenSt for ComboGenSt_Key {}
 impl ComboGenSt for ComboGenSt_MouseBtn {}
 impl ComboGenSt for ComboGenSt_Wheel {}
 impl ComboGenSt for ComboGenSt_QbarCell {}
+impl ComboGenSt for ComboGenSt_FSC {}
 impl ComboGenSt for ComboGenSt_Inited {}
 
 
@@ -39,6 +41,7 @@ impl ComboGenable for ComboGenSt_Key {}
 impl ComboGenable for ComboGenSt_MouseBtn {}
 impl ComboGenable for ComboGenSt_Wheel {}
 impl ComboGenable for ComboGenSt_QbarCell {}
+impl ComboGenable for ComboGenSt_FSC {}
 impl ComboGenable for ComboGenSt_Inited {}
 
 
@@ -140,9 +143,18 @@ impl ComboGen <ComboGenSt_Init> {
         let st = ComboGenSt_Wheel { whl: MouseWheel::HorizontalWheel, action: MouseWheelEv_T::WheelBackwards };
         ComboGen { dat: self.dat, st }
     }
-    /// Create ComboGen around a qbar-cell (an action must be specified with .ev() to complete the combo)
+    /// Create ComboGen around a qbar-cell (default action is left-mouse-btn click on the qbar cell)
     pub fn qc (self, cell: impl Into<QbarCellId>) -> ComboGen <ComboGenSt_QbarCell> {
         let st = ComboGenSt_QbarCell { cell: cell.into(), action: QbarCellEv_T::Click };
+        ComboGen { dat: self.dat, st }
+    }
+    /// Create ComboGen around a first-stroke-combo event (default action is fsc-sticky-cleared) <br>
+    /// NOTE that an fsc-event (like activated/cleared) is independent of any active FSC specifiable for ANY combo !! <br>
+    /// WARNING : These will have wildcards auto added for all modkeys and modes .. if undesired, should call lib fsc de/activation fns directly !!
+    pub fn fsc <ICH> (mut self, fsc:ICH) -> ComboGen <ComboGenSt_FSC> where ICH : Into<ComboHash> {
+        let st = ComboGenSt_FSC { fsc: fsc.into(), sticky:true, cleared:true };
+        self.dat.wc_mks = Some (vec![]);
+        self.dat.wc_modes = Some (vec![]);
         ComboGen { dat: self.dat, st }
     }
 }
@@ -206,8 +218,8 @@ impl <S> ComboGen<S>
     /// A sticky fsc (sfsc) remains active after the first-stroke is pressed until all modkeys are released. <br>
     /// A latching fsc (lfsc) remains active after the first-stroke is pressed until clear-latching-first-stroke is triggered. <br>
     /// Note: if the fsc matches, other registered actions for this combo without fsc-match will be ignored.
-    pub fn fsc (mut self, fsc:ComboHash) -> Self {
-        self.dat.first_stroke = fsc;
+    pub fn fsc <ICH> (mut self, fsc:ICH) -> Self where ICH : Into<ComboHash> {
+        self.dat.first_stroke = fsc.into();
         self
     }
 
@@ -288,6 +300,15 @@ impl ComboGen <ComboGenSt_QbarCell> {
 }
 
 
+/// methods specific to generating ComboGen for first-stroke-combo (sfsc/lfsc) actions
+impl ComboGen <ComboGenSt_FSC> {
+    pub fn activated (mut self) -> Self { self.st.cleared = false; self }
+    pub fn cleared   (mut self) -> Self { self.st.cleared = true;  self }
+    pub fn sticky    (mut self) -> Self { self.st.sticky  = true;  self }
+    pub fn latching  (mut self) -> Self { self.st.sticky  = false; self }
+}
+
+
 
 
 /// methods specific to the fully Inited ComboGen
@@ -325,6 +346,18 @@ impl From <ComboGen <ComboGenSt_Wheel>> for CG {
 impl From <ComboGen <ComboGenSt_QbarCell>> for CG {
     fn from (cg : ComboGen <ComboGenSt_QbarCell>) -> Self {
         let bmk = BindingsMapKey::qbar_ev_bmkt (cg.st.cell, cg.st.action);
+        ComboGen { dat: cg.dat, st: ComboGenSt_Inited {bmk} }
+    }
+}
+impl From <ComboGen <ComboGenSt_FSC>> for CG {
+    fn from (cg : ComboGen <ComboGenSt_FSC>) -> Self {
+        let action = match (cg.st.sticky, cg.st.cleared) {
+            (true,  false) => FscEvent_T::Fsc_Sticky_Activated,
+            (true,   true) => FscEvent_T::Fsc_Sticky_Cleared,
+            (false, false) => FscEvent_T::Fsc_Latching_Activated,
+            (false,  true) => FscEvent_T::Fsc_Latching_Cleared,
+        };
+        let bmk = BindingsMapKey::fsc_ev_bmkt (cg.st.fsc, action);
         ComboGen { dat: cg.dat, st: ComboGenSt_Inited {bmk} }
     }
 }

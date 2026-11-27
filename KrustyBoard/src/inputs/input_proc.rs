@@ -375,6 +375,9 @@ impl InputProcessor {
         else if let EventDat::qbar_event {..} = event.dat {
             // qbar events are always combo-processed, so we just let it pass through to combo-proc
         }
+        else if let EventDat::fsc_event {..} = event.dat {
+            // fsc events should also always be sent for combo proc (so can set combos on them w/o needing bindings)
+        }
         else {
             // for non-key, non-qbar events (mouse btn/wheel/move), we want to allow combo proc only for those that have binding entries registered ..
             // .. and therefore have combo-proc directives specified in the binding .. this is 'friendlier' as w/o explicitly

@@ -30,6 +30,7 @@ pub enum MousePointerAction_T {
 #[derive (Clone)] pub struct ActionGenSt_MouseBtn { mbtn  : MouseButton,  action : Option<MouseBtnEv_T> }
 #[derive (Clone)] pub struct ActionGenSt_Wheel    { wheel : MouseWheel,   action : MouseWheelEv_T }
 #[derive (Clone)] pub struct ActionGenSt_Pointer  { action : MousePointerAction_T }
+#[derive (Clone)] pub struct ActionGenSt_FSC      { fsc : ComboHash,  sticky : bool,  do_clear : bool }
 #[derive (Clone)] pub struct ActionGenSt_AF       { af : AF }
 
 pub struct ActionGenSt_Inited   { af : AF }
@@ -44,6 +45,7 @@ impl ActionGenSt for ActionGenSt_Key {}
 impl ActionGenSt for ActionGenSt_MouseBtn {}
 impl ActionGenSt for ActionGenSt_Wheel {}
 impl ActionGenSt for ActionGenSt_Pointer {}
+impl ActionGenSt for ActionGenSt_FSC {}
 impl ActionGenSt for ActionGenSt_AF {}
 impl ActionGenSt for ActionGenSt_Inited {}
 
@@ -54,6 +56,7 @@ impl ActionGenable for ActionGenSt_Key {}
 impl ActionGenable for ActionGenSt_MouseBtn {}
 impl ActionGenable for ActionGenSt_Wheel {}
 impl ActionGenable for ActionGenSt_Pointer {}
+impl ActionGenable for ActionGenSt_FSC {}
 impl ActionGenable for ActionGenSt_AF {}
 impl ActionGenable for ActionGenSt_Inited {}
 
@@ -120,6 +123,12 @@ impl ActionGen<ActionGenSt_Init> {
         let st = ActionGenSt_Pointer { action: MousePointerAction_T::pointer_move_rel {del_x:0, del_y:0} };
         ActionGen { mks: self.mks, wrap_mkg: true, st }
     }
+    /// Create a enw Combo-Action generator (first-stroke-combo de/activation type) <br>
+    /// By default, will generate a sticky-fsc-activation action .. else sticky/latching, or de/activation can be specified later <br>
+    pub fn fsc <ICH> (self, fsc:ICH) -> ActionGen <ActionGenSt_FSC> where ICH : Into<ComboHash> {
+        let st = ActionGenSt_FSC { fsc:fsc.into(), sticky: true, do_clear: false };
+        ActionGen { mks: self.mks, wrap_mkg: false, st }
+    }
     /// Create a new Combo-Action-generator (non-key action-function output type). <br>
     /// By default, it WILL NOT wrap the AF with modifier key guard actions, can be set to do so w .mkg_w()
     pub fn af (self, af:AF) -> ActionGen <ActionGenSt_AF> {
@@ -149,6 +158,7 @@ impl <S> ActionGen<S>
     }
 }
 
+
 /// direct AF gen method for states that can be transformed into the final Inited state
 impl <S> ActionGen<S>
     where S : ActionGenSt + ActionGenable,
@@ -160,6 +170,8 @@ impl <S> ActionGen<S>
         Combo::gen_af (&self.into(), None, KrustyState::instance())
     }
 }
+
+
 
 /// methods specific to generating ActionGen for key actions
 impl ActionGen <ActionGenSt_Key> {
@@ -213,6 +225,14 @@ impl ActionGen <ActionGenSt_Pointer> {
         self
     }
 }
+
+impl ActionGen <ActionGenSt_FSC> {
+    pub fn activate (mut self) -> Self { self.st.do_clear  = false; self }
+    pub fn clear    (mut self) -> Self { self.st.do_clear  = true;  self }
+    pub fn sticky   (mut self) -> Self { self.st.sticky = true;  self }
+    pub fn latching (mut self) -> Self { self.st.sticky = false; self }
+}
+
 
 /// methods specific to generating ActionGen for directly specified Action-Function
 impl ActionGen <ActionGenSt_AF> {
@@ -304,6 +324,19 @@ impl From <ActionGen <ActionGenSt_Pointer>> for AG {
         let af : AF = match ag.st.action {
             pointer_move_abs { x_pos, y_pos } => Arc::new ( move || MousePointer::move_abs (x_pos, y_pos) ),
             pointer_move_rel { del_x, del_y } => Arc::new ( move || MousePointer::move_rel (del_x, del_y) ),
+        };
+        Self { mks: ag.mks, wrap_mkg: ag.wrap_mkg, st: ActionGenSt_Inited {af} }
+    }
+}
+
+impl From <ActionGen <ActionGenSt_FSC>> for AG {
+    fn from (ag : ActionGen<ActionGenSt_FSC>) -> Self {
+        let (fsc, ks) = (ag.st.fsc, KrustyState::instance());
+        let af = match (ag.st.sticky, ag.st.do_clear) {
+            (true,  false) => action (move || ks.activate_sticky_fsc (fsc)),
+            (true,   true) => action (move || ks.clear_sticky_fsc (fsc)),
+            (false, false) => action (move || ks.activate_latching_fsc (fsc)),
+            (false,  true) => action (move || ks.clear_latching_fsc (fsc)),
         };
         Self { mks: ag.mks, wrap_mkg: ag.wrap_mkg, st: ActionGenSt_Inited {af} }
     }

@@ -88,79 +88,12 @@ impl CombosMap {
     /// Compiles and adds a combo to the combo-mappings table <br>
     /// The expectation is to progressively (fluently) build the ComboGen and ActionGen params, and pass them here.
     pub fn add_combo (&self, cg: impl Into<CG>, ag: impl Into<AG>) {
-        self._add_combo (cg, ag, false)
-    }
-    fn _add_combo (&self, cg: impl Into<CG>, ag: impl Into<AG>, is_fsc:bool) {
-        for (c, cv) in Combo::gen_combo_entries (cg.into(), ag.into(), is_fsc, self.ks) {
+        for (c, cv) in Combo::gen_combo_entries (cg.into(), ag.into(), self.ks) {
             self.add_to_combos_map (c, cv);
         }
     }
 
 
-
-    /// Registers a combo as a possible 'sticky-first-stroke-combo' (sfsc), and returns its combo-hash. <br>
-    /// The combo-hash returned by this fn must be provided as the first-stroke when defining two-stroke-combos. <br>
-    /// Note that sfscs are active only while some-modkey is held, and therefore only a combo with some modkey can be a valid sfsc
-    pub fn register_gen_combo_sticky_first_stroke (&'static self, cg: impl Into<CG>) -> ComboHash {
-        let cg = cg.into();
-        let fsc = Combo::gen_fsc_hash (&cg, self.ks);
-        self.setup_af_sticky_first_stroke (fsc, cg);
-        fsc
-    }
-    /// Co-Registers a possible first-stroke combo as an alternate for another sticky first-stroke with the combo-hash supplied
-    pub fn register_combo_sticky_first_stroke (&'static self, fsc:ComboHash, cg: impl Into<CG>) {
-        self.setup_af_sticky_first_stroke (fsc, cg.into());
-    }
-    fn setup_af_sticky_first_stroke (&'static self, fsc:ComboHash, cg:CG) {
-        let af = Arc::new ( move || self.ks.activate_sticky_fsc(fsc) );
-        self._add_combo (cg, ag().af(af), true);
-    }
-
-    /// Registers an action to be performed when this particular fsc is cleared. <br>
-    /// Note that by the time the registered AF gets called, the fsc will already have been cleared
-    pub fn register_af_sticky_first_stroke_cleared (&self, fsc:ComboHash, af:AF) {
-        self.setup_af_fsc_cleared (fsc, FscEvent_T::Fsc_Sticky_Cleared, af);
-    }
-    fn setup_af_fsc_cleared (&self, fsc:ComboHash, fsc_ev_t: FscEvent_T, af:AF) {
-        InputProcessor::instance().input_bindings.bind_fsc_event (fsc, fsc_ev_t, EvCbEntry {
-            ev_proc_ds: EvProc_Ds::new (EvProp_D::EvProp_Stop, ComboProc_D::ComboProc_Disable),
-            cb : EvCbFn_T::EvCbFn_Queued ( Arc::new ( move |_| af() ) ),
-        } );
-    }
-
-
-    /// Registers a combo as a possible 'latching-first-stroke-combo' (lfsc), and returns its combo-hash. <br>
-    /// The combo-hash returned by this fn must be provided as the first-stroke when defining two-stroke-combos. <br>
-    /// Note that lfscs remain active upon triggering until clear-latching-first-stroke is triggered <br>
-    /// Note also that any AF desired on fsc activation, can ofc be separately added as another regular combo
-    pub fn register_gen_combo_latching_first_stroke (&'static self, cg: impl Into<CG>) -> ComboHash {
-        let cg = cg.into();
-        let fsc = Combo::gen_fsc_hash (&cg, self.ks);
-        self.setup_af_latching_first_stroke (fsc, cg);
-        fsc
-    }
-    /// Co-Registers a possible first-stroke combo as an alternate for another latching first-stroke with the combo-hash supplied
-    pub fn register_combo_latching_first_stroke (&'static self, fsc:ComboHash, cg: impl Into<CG>) {
-        self.setup_af_latching_first_stroke (fsc, cg.into());
-    }
-    fn setup_af_latching_first_stroke (&'static self, fsc:ComboHash, cg:CG) {
-        let af = Arc::new ( move || self.ks.activate_latching_fsc(fsc) );
-        self._add_combo (cg, ag().af(af), true);
-    }
-
-    /// Registers an action to be performed when this particular fsc is cleared. <br>
-    /// Note that by the time the registered AF gets called, the fsc will already have been cleared
-    pub fn register_af_latching_first_stroke_cleared (&self, fsc:ComboHash, af:AF) {
-        self.setup_af_fsc_cleared (fsc, FscEvent_T::Fsc_Latching_Cleared, af);
-    }
-
-
-    /// Registers a combo to CLEAR any active latching-first-stroke-combo
-    pub fn register_combo_clear_latching_first_stroke (&'static self, cg: impl Into<CG>) {
-        let cg = cg.into();
-        let af = Arc::new ( move || { self.ks.clear_cur_latching_fsc() } );
-        self._add_combo (cg, ag().af(af), true);
-    }
 
 
 
@@ -177,7 +110,7 @@ impl CombosMap {
 
     fn add_to_combos_map (&self, c:Combo, cv:ComboValue) {
         // we'll check if combo has wildcards, and if so, add to wildcard-combos map
-        // (.. plus, strip the wildcards and add to the regular map too)
+        // (.. plus, strip the wildcards and add to the regular map too .. note that the cv also already has a copy of wc_mask)
         let mut c = c;
         if c.has_wildcards() {
             self.add_to_wildcards_map(c);
@@ -211,9 +144,8 @@ impl CombosMap {
             println! ("\nCombo entries and their combo-values counts \n# (first-stroke-combos, combos-total, conditional-combos)");
             self.combos_map .borrow() .iter() .map ( |(c,cvs)| {
                 let conds = cvs.iter().filter(|cv| cv.cond.is_some()).count();
-                let fscs = cvs.iter().filter(|cv| cv.is_fsc).count();
                 //note : same combos might be both tscs and cond .. i.e adding the ones above can be > cvs.len()
-                format! ("fsc: {:?}, tot: {:?}, cond: {:?}   {:?}", fscs, cvs.len(), conds, ComboColorized(c))
+                format! ("tot: {:?}, cond: {:?}   {:?}", cvs.len(), conds, ComboColorized(c))
             } ) .sorted() .for_each (|s| println!("{s}"));
             println! ("nTot = {:?}", self.combos_map.borrow().len());
 
@@ -224,11 +156,6 @@ impl CombosMap {
             println! ("\nwildcarded combos:");
             self.wildcard_combos.borrow() .values() .flatten()
                 .map (|(c,_cs)| format!("  {:?}", ComboColorized(c))) .sorted() .for_each (|s| println!("{s}"));
-
-            println! ("\nfirst-stroke-combo registrations:");
-            self.combos_map .borrow() .iter()
-                .filter (|(_c,cvs)| cvs.iter().any(|cv| cv.is_fsc))
-                .map (|(c,_v)| format!("  {:?}", ComboColorized(c))) .sorted() .for_each (|s| println!("{s}"));
 
             self.info_print_simult_active_combos_check();
         } );
@@ -242,11 +169,8 @@ impl CombosMap {
             info! ("## two-stroke combos count: {:?}", self.combos_map.borrow().keys() .filter (|c| !c.first_stroke.is_empty()) .count());
             info! ("## combo-map-keys with wildcards: {:?}", self.wildcard_combos.borrow().len());
 
-            let fscs_count = self.combos_map .borrow() .values() .filter (|cvs| cvs.iter().any (|cv| cv.is_fsc)) .count();
-            info! ("## first-stroke registrations: {fscs_count:?}");
-
             let combos_w_mult_non_cond_cvs = self .combos_map .borrow() .iter() .map ( |(c,cvs)| {
-                (*c, cvs.iter() .filter (|cv| cv.cond.is_none() && !cv.is_fsc && !cv.dbl_tap) .count())
+                (*c, cvs.iter() .filter (|cv| cv.cond.is_none() && !cv.dbl_tap) .count())
             } ) .filter (|(_,n)| *n > 1) .sorted_by_key (|(_,n)| *n) .collect_vec();
             info! ("## combos with multiple non-cond non-dbl-tap combo value entries each: {:?}", combos_w_mult_non_cond_cvs.len());
             combos_w_mult_non_cond_cvs .iter() .for_each (|(c,n)| warn!("[  n={n:?} : {c:?}]"));
@@ -365,9 +289,15 @@ impl CombosMap {
     // However, if any fsc-stage executed either a direct-match or wildcard-match, then the rest of the fsc stages are ignored
     // And similarly, within each fsc-stage itself, if any cond-combo execs, its wildcard search is also skipped
     //
-    fn process_combo_afs (&'static self, cvs:&Vec<ComboValue>, ev:&Event, fgnd:&FgndInfo) -> ProcCVsResult {
+    fn process_combo_afs (&'static self, cvs:&Vec<ComboValue>, wc_mask:ComboWildcardsMask, ev:&Event, fgnd:&FgndInfo) -> ProcCVsResult {
         let mut proc_res = ProcCVsResult::default();
         for cv in cvs {
+            if !wc_mask.is_NONE() && wc_mask != cv.wc_mask {
+                // ^^ Note: we store both wildcarded and regular combo-values under the same wc-stripped combo keys ..
+                // .. so we must also filter by the wc-mask after the main combo lookup match got us here
+                // (the allowance for no_wc_mask means simple wc combos can match directly on first lookup w/o checking wc tables!)
+                continue;
+            }
             if let Some(cond) = cv.cond.as_ref() {
                 // all conditional combos that are satisfied can be run
                 if cond (self.ks, ev, fgnd) {
@@ -383,8 +313,9 @@ impl CombosMap {
         proc_res
     }
 
+
     // Exact Combo Matching : we try directly looking up a combo and executing it
-    fn try_proc_combo_afs (&'static self, combo:&Combo, ev:&Event, fgnd:&FgndInfo) -> ProcCVsResult {
+    fn try_proc_combo_afs (&'static self, combo:&Combo, wc_mask:ComboWildcardsMask, ev:&Event, fgnd:&FgndInfo) -> ProcCVsResult {
         //let pcm = self.combos_map.borrow();
         // ^^ the borrow would be fine too, but there's really no need for any guarding as we dont do any writes at runtime ..
         // .. hence we might as well directly read from the map and avoid the (minor) atomic borrow-check overhead
@@ -392,10 +323,11 @@ impl CombosMap {
         let mut proc_res = ProcCVsResult::default();
         if let Some(cvs) = pcm.get(combo) {
             //tracing::debug! ("combo match : {:?} .. ev : {:?}", combo, ev);
-            proc_res = self.process_combo_afs (cvs, ev, fgnd);
+            proc_res = self.process_combo_afs (cvs, wc_mask, ev, fgnd);
         }
         proc_res
     }
+
 
     // Wild-Card Combo Matching :
     // - we first check the wildcard-combos map to get wildcard combos (if any) for this particular combo-maps-key
@@ -410,11 +342,11 @@ impl CombosMap {
         let cwm = unsafe { & *self.wildcard_combos.as_ptr() };
         let mut proc_res = ProcCVsResult::default();
         if let Some(cs) = cwm.get(&wcmk) {    // get list of wildcard combos (if any) for this particular combo-maps-key
-            cs .iter() .filter (|(c,_wcsc)| c.check_wildcard_eqv (combo)) .for_each (|(_c,wcsc)| {
+            cs .iter() .filter (|(mtch_c, _wcsc)| mtch_c.check_wildcard_eqv (combo.states_bits)) .for_each (|(mtch_c, wcsc)| {
                 // found a match in wc-combos table, now gotta lookup into actual combo table w its wc-stripped version as key
                 // (the wc-stripped-match != cur-combo below is because then we'd have already found/execd it earlier w/o wc-matching)
                 if *wcsc != *combo {
-                    let cur_proc_res = self.try_proc_combo_afs (wcsc, ev, fgnd);
+                    let cur_proc_res = self.try_proc_combo_afs (wcsc, mtch_c.wc_mask_bits, ev, fgnd);
                     proc_res.cond_execd  |= cur_proc_res.cond_execd;
                     proc_res.combo_execd |= cur_proc_res.combo_execd;
                 }
@@ -422,6 +354,7 @@ impl CombosMap {
         }
         proc_res
     }
+
 
     // Combo matching rules (w/ or w/o wildcards) :
     // - First we try to directly match the combo into the combos-map table
@@ -431,7 +364,7 @@ impl CombosMap {
     fn try_proc_fsc_combo (&'static self, combo:&Combo, ev:&Event, fgnd:&FgndInfo, fsc:ComboHash) -> bool {
 
         let combo = Combo::gen_fsc_combo (combo, fsc);
-        let proc_res = self.try_proc_combo_afs (&combo, ev, fgnd);
+        let proc_res = self.try_proc_combo_afs (&combo, ComboWildcardsMask::NONE(), ev, fgnd);
 
         // if we matched an executed a conditional combo, then we bail early
         if proc_res.cond_execd { return true }
@@ -442,6 +375,8 @@ impl CombosMap {
 
         proc_res.combo_execd || wc_proc_res.combo_execd
     }
+
+
 
     /// combos (and fallback) action handler for current key-event, based on current modes/mod-key states
     pub fn combo_maps_handle_input (&'static self, bmk:BindingsMapKey, ev:&Event) {
@@ -501,7 +436,6 @@ impl CombosMap {
             fbaf()
         }
     }
-
 
 
 }

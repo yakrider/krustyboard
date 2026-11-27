@@ -544,8 +544,8 @@ impl UnifModKey {
             return EvProc_Ds::new (EvProp_Continue, ComboProc_Disable)
         }
 
-        let repeat = if let EventDat::key_event {is_repeat, ..} = ev.dat { is_repeat } else { false };
-        if repeat || self.down.is_set() {     // repeats are blocked w/o further processing
+        if check_rpt_key(&ev) || self.down.is_set() {
+            // ^^ repeats are blocked w/o further processing
             return EvProc_Ds::new (EvProp_Stop, ComboProc_Disable)
         }
         //tracing::debug!("mod new DOWN : {:?}, inj: {:?}",ev.key, ev.injected);

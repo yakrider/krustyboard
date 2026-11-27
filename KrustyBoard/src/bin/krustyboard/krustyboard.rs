@@ -65,6 +65,7 @@ General Principles On Combo Mapping Allocation
 /// However, if we'd like to refer to a FSC in different places, its better just added here (and co-registered with this combo-hash).<br>
 /// (plus, that makes printed out combo-hashes in debug-out etc traceable to actual FSC definitions) <br>
 /// This enum therefore contains MOST latching FSCs, and many sticky ones as well.
+#[derive (Debug, Copy, Clone, Eq, PartialEq, Hash)]
 enum FSC {
 
     /// Fsc for a shared caps-sticky mode which we'll use (as the first-stroke-mode) to trigger various latching-modes <br>
@@ -85,11 +86,10 @@ enum FSC {
     QuickBar,
 
     // various switche invocations (plus there's non-fsc alt-tab etc)
+    SwitcheAltTab,
     SwitcheCaps,
     SwitcheBlind,
     SwitcheDirect,
-    //SwitcheRbtn,
-    //SwitcheAltTab,
 
     // ctrl-tab setups
     CapsTabs,
@@ -112,10 +112,11 @@ enum FSC {
     GamingOG,
 }
 
-impl FSC {
-    pub fn ch(self) -> ComboHash {
+impl From <FSC> for ComboHash {
+    fn from (fsc: FSC) -> Self {
         // we'll make the combo-hash easier to recognized when printed in info/debug printouts
-        ComboHash::wrapped (0x7777777700000000 + self as i32 as u64)
+        // Note that otherwise, users can also ofc gen hashes as .. Combo::gen_fsc_hash (&cg, &ks)
+        ComboHash::wrapped (0x7777777700000000 + fsc as i32 as u64)
     }
 }
 
@@ -401,8 +402,8 @@ fn setup_latch_init_sfsc (k:KR) {
     // (.. can ofc still use whatever combo for any latch trigger .. we're just trying out this convention)
 
     // latch-init -> caps-q-w .. (sticky) .. must be pressed rolling (2wsx limitation) .. (cf caps-q for many sticky modes)
-    let fsc = FSC::LatchInit.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg() .k(W).no_rpt() .m(caps).s(msQ) );
+    let fsc = FSC::LatchInit;
+    k.cm .add_combo ( cg() .k(W).no_rpt() .m(caps).s(msQ),   ag().fsc(fsc).sticky().activate() );
 
     // note that we've added and removed various co-registrations here in the past, incl caps-caps-Q, caps-caps-L etc ..
     // .. (and can add more if feel the need) .. but for now, we seem to exclusively end up using the caps-qw-<?> above
@@ -414,14 +415,14 @@ fn setup_latch_init_sfsc (k:KR) {
 
 fn setup_latching_first_stroke_clear (k:KR) {
     /// clear active latching fscs
-    k.cm .register_combo_clear_latching_first_stroke ( cg().k(O).no_rpt() .m(caps_dbl) );            // caps-caps-o
-    k.cm .register_combo_clear_latching_first_stroke ( cg().k(Q).no_rpt() .m(caps_dbl) );            // caps-caps-q
+    let af = Arc::new ( || k.ks.clear_cur_latching_fsc() );
 
-    k.cm .register_combo_clear_latching_first_stroke ( cg().k(O).no_rpt() .m(caps).s(msQ) );         // caps-q-o
-    k.cm .register_combo_clear_latching_first_stroke ( cg().k(Q).no_rpt() .m(caps).s(msQ_dbl) );     // caps-q-q
-
-    k.cm .register_combo_clear_latching_first_stroke ( cg().k(O).no_rpt() .m(caps) .fsc(FSC::LatchInit.ch()) );     // caps-qw-o
-    k.cm .register_combo_clear_latching_first_stroke ( cg().k(Q).no_rpt() .m(caps) .fsc(FSC::LatchInit.ch()) );     // caps-qw-q
+    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps_dbl),                          ag().af (af.clone())  );  // caps-caps-o
+    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps_dbl),                          ag().af (af.clone())  );  // caps-caps-q
+    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps).s(msQ),                       ag().af (af.clone())  );  // caps-q-o
+    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps).s(msQ_dbl),                   ag().af (af.clone())  );  // caps-q-q
+    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps) .fsc(FSC::LatchInit),    ag().af (af.clone())  );  // caps-qw-o
+    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps) .fsc(FSC::LatchInit),    ag().af (af.clone())  );  // caps-qw-q
 }
 
 
@@ -1312,8 +1313,9 @@ fn setup_brightness_vol_media (k:KR) {
     k.cm .add_combo ( cg().k(F7).m(lalt),  ag().af (gen_incr_brightness( 1)) );
 
     // we'll also add these under a brightness fsc .. caps-q-b .. sticky
-    let fsc = FSC::Brightness.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(B).no_rpt().m(caps).s(msQ) );
+    let fsc = FSC::Brightness;
+    k.cm .add_combo ( cg().k(B).no_rpt().m(caps).s(msQ),   ag().fsc(fsc).sticky().activate() );
+
     k.cm .add_combo ( cg().k(I    ).m(caps).fsc(fsc),  ag().af (gen_incr_brightness( 1)) );
     k.cm .add_combo ( cg().k(Comma).m(caps).fsc(fsc),  ag().af (gen_incr_brightness(-1)) );
 
@@ -1382,8 +1384,8 @@ fn setup_brightness_vol_media (k:KR) {
 
 
     // we'll also setup a media/vol fsc : caps-q-m .. sticky
-    let fsc = FSC::MediaVol.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(M).no_rpt().m(caps).s(msQ) );
+    let fsc = FSC::MediaVol;
+    k.cm .add_combo ( cg().k(M).no_rpt().m(caps).s(msQ),   ag().fsc(fsc).sticky().activate() );
 
     k.cm .add_combo ( cg().k(I    ).m(caps).wcs(msQ).fsc(fsc),  ag().k(VolumeUp  ) );    // vol up
     k.cm .add_combo ( cg().k(Comma).m(caps).wcs(msQ).fsc(fsc),  ag().k(VolumeDown) );    // vol down
@@ -1397,7 +1399,8 @@ fn setup_brightness_vol_media (k:KR) {
 
     // we'll also set these on a latching fsc (caps-qw)-m for sustained sessions of track trawling w arrow keys
     // fsc : caps-qw-M -> media trolling .. (latching .. but same as the sticky fsc combohash as the sticky one above)
-    k.cm.register_combo_latching_first_stroke ( fsc,  cg() .k(M).no_rpt() .m(caps) .fsc (FSC::LatchInit.ch()) );
+    k.cm .add_combo ( cg().k(M).no_rpt().m(caps) .fsc (FSC::LatchInit),    ag().fsc(fsc).latching().activate() );
+
     k.cm .add_combo ( cg().k(Down ).fsc(fsc),  ag().af (media_next_action (k.ks, true )) );
     k.cm .add_combo ( cg().k(Up   ).fsc(fsc),  ag().af (media_next_action (k.ks, false)) );
     k.cm .add_combo ( cg().k(Right).fsc(fsc),  ag().af (media_skips_action (1, k.ks, true)) );
@@ -1581,7 +1584,8 @@ fn setup_misc_standalone_combos (k:KR) {
 
 
     // we'll set caps-alt-p to bring up process explorer (via ctrl-shift-esc)
-    k.cm .add_combo ( cg().k(P).m(caps).m(lalt),  ag().k(Escape).m(lctrl).m(lshift) );
+    k.cm .add_combo ( cg().k(P).m(caps).m(lalt),        ag().k(Escape).m(lctrl).m(lshift) );   // caps-alt-p
+    k.cm .add_combo ( cg().k(P).m(caps).s(msF).s(msE),  ag().k(Escape).m(lctrl).m(lshift) );   // caps-f-e-p
 
     // chrome/browser specific combos
     // caps-alt-t --> ctrl-shift-a (tabs search popup)
@@ -1639,12 +1643,13 @@ fn setup_switche_alt_tab (k:KR) {
 
     // we'll separately setup wheel behavior when switche is in fgnd (other conditionals for rbtn-wheel, caps-rbtn-wheel etc are elsewhere)
     let cc : ComboCond = Arc::new ( |ks, _ev, fg| {
-        check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs.ch())
+        check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs)
     } );
 
     // regular or alt- wheel can send shift-up/down for non-block-lim nav .. this makes wheel work outside switche window
     setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()),            ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
-    setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()) .m(lalt),   ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
+    //setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()) .m(lalt),   ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
+    // ^^ lets free up alt-wheel though for brightness .. we'll setup separate fsc below to keep actual alt-tab wheel working
 
     // caps/ctrl wheel should do block-lim nav (which is default and doesnt need shift)
     setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()) .m(ctrl),           ExtDown, ExtUp,   |ag,p| ag.k(p).mkg_nw() );
@@ -1673,6 +1678,21 @@ fn setup_switche_alt_tab (k:KR) {
     } );
     k.cm .add_combo ( cg().k(Escape).m(lalt).c(switche_not_fgnd()),   ag().af (alt_esc_action) );
 
+
+    // now, we wanted above to free up alt-wheel for brightness even during F1-switche, so we'll setup a sticky mode for the alt-tab invocation
+    let fsc = FSC::SwitcheAltTab;
+    k.cm .add_combo ( cg().k(Tab).m(lalt),  ag().fsc(fsc).sticky().activate() );
+    // ^^ note that the fsc will auto deactivate upon alt release
+
+    // upon activation, we'll also send out alt-Tab as expected
+    k.cm .add_combo ( cg().fsc(fsc).sticky().activated(),   ag().k(Tab).m(alt) );
+
+    // plus, since we defined the alt-tab behavior above, we must define it for every subsequent tap during the fsc too
+    k.cm .add_combo ( cg().k(Tab).m(lalt).fsc(fsc),   ag().k(Tab).m(alt) );
+
+    // and specifically, we'll ensure we send out the shift-up/dn as from above .. the rest should already work from above
+    setup_frwd_bkwd_whl ( k, |wg| wg.fsc(fsc).c(cc.clone()) .m(lalt),   ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
+
 }
 
 
@@ -1684,12 +1704,14 @@ fn setup_switch_windows_w_caps_sfsc (k:KR) {
     // w/s -> up/dn, e/d -> block-pg-up/dn, ee/dd -> pg-up/dn
     // caps-rel -> do-switch, space -> unarm, o/q/Esc -> escape
 
-    let fsc = FSC::SwitcheCaps.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(S).m(caps) );   // caps-s trigger
+    let fsc = FSC::SwitcheCaps;
+    k.cm .add_combo ( cg().k(S).m(caps),   ag().fsc(fsc).sticky().activate() );   // caps-s trigger
 
-
-    // we'll setup invocation on the fsc trigger itself (similar to how alt-tab and ctrl-tab work)
-    let alt_tab_af = Arc::new (move || { k.ks.mod_keys.lalt.ensure_active(); Tab.press_release(); } );
+    // upon activation, we'll also perform immdt action alongside fsc activation (similar to alt/ctrl-tab operation)
+    // (note .. alternately, we could also have defined the activation in the same action af w/ 'k.ks.activate_sticky_fsc(fsc)' too!)
+    let alt_tab_af = Arc::new ( move || {
+        k.ks.mod_keys.lalt.ensure_active(); Tab.press_release();
+    } );
     let act_af = Arc::new ( move || {
         // F1 would be easier for invocation, but won't turn on the armed-indicator
         // .. so we'll simulate actual alt-tab itself .. (with its various complications)
@@ -1700,11 +1722,11 @@ fn setup_switch_windows_w_caps_sfsc (k:KR) {
             LCtrl.release(); alt_tab_af(); LCtrl.press();
         } else { alt_tab_af() }
     } );
-    k.cm .add_combo ( cg().k(S).m(caps),  ag().af(act_af) );
+    k.cm .add_combo ( cg() .fsc(fsc).sticky().activated(),   ag().af(act_af) );
 
     // and we'll setup fsc clearing action upon caps-release to actually switch to the selected window
     let fsc_clear_af = Arc::new ( move || k.ks.mod_keys.lalt.ensure_inactive() );
-    k.cm .register_af_sticky_first_stroke_cleared (fsc, fsc_clear_af.clone());
+    k.cm .add_combo ( cg() .fsc(fsc).sticky().cleared(),   ag().af (fsc_clear_af) );
 
     // we'll also setup Space to unarm the key-release-activation trigger .. (similar to switche alt-tab)
     // and instead of just sending Space (to layer w active-Alt), we'll send Ctrl-Space to avoid win32 ui titlebar ctxt menu
@@ -1774,8 +1796,8 @@ fn setup_switch_windows_rbtn_scroll (k:KR) {
         ks.mouse.rbtn.down.is_set() &&
             ( k.wel.fg_eval(check_switche_fgnd) ||
                 ( !ks.mouse.x2btn.down.is_set() &&
-                    !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs.ch()) &&
-                    !ks.sticky_first_stroke.check_match (FSC::QuickBar.ch())
+                    !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs) &&
+                    !ks.sticky_first_stroke.check_match (FSC::QuickBar)
             ) )
     } );
     fn gen_rbtn_wheel_af (dir_is_bkwd:bool, k:KR) -> AF {
@@ -1841,13 +1863,14 @@ fn setup_switch_windows_blind_sfsc (k:KR) {
     // sfsc : caps-d-w ..  we'll **_ navigate across windows _** (via switche snapshots w/o switche popup)
     // note that unlike for the non-blind version, we dont get visual feedback of which dir it switching
 
-    let fsc = FSC::SwitcheBlind.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(W).no_rpt().m(caps).s(msD) );
+    let fsc = FSC::SwitcheBlind;
+    k.cm .add_combo ( cg().k(W).no_rpt().m(caps).s(msD),   ag().fsc(fsc).sticky().activate() );
 
-    // we'll make the fsc trigger itself do the first switch, similar to how alt-tab works
+    // but again, beyond just activating, we'll make it also do the first switch, similar to how alt-tab works
     let init_af : AF = {
         let (refresh_af, fwd_af) = (SnapListRefresh.send_af(), SnapListSwitchNext.send_af());
         Arc::new ( move || {
+            k.ks.activate_sticky_fsc(fsc);
             let (refresh_af, fwd_af) = (refresh_af.clone(), fwd_af.clone());
             thread::spawn ( move || {
                 refresh_af();
@@ -1856,7 +1879,7 @@ fn setup_switch_windows_blind_sfsc (k:KR) {
             } );
         } )
     };
-    k.cm .add_combo ( cg().k(W).m(caps).s(msD).no_rpt(),   ag().af (init_af) );
+    k.cm .add_combo ( cg() .fsc(fsc).sticky().activated(),   ag().af(init_af) );
 
     // D/W should nav fwd/bkwd through the snapshot stack ..
     // W -> prev in z-stack .. (might look reverse from invocation but preserving up/down direction was more important)
@@ -1913,11 +1936,11 @@ fn setup_switch_windows_direct_sfsc (k:KR) {
 
     // we'll put app-specific direct-switch on lalt-ms1 combos, and on caps-d-s sticky fsc
     // (note that it must be caps-d-s in that order, as caps-s-d will trigger the caps-s to bring up swithce first)
-    let fsc = FSC::SwitcheDirect.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(S).m(caps).s(msD) );
+    let fsc = FSC::SwitcheDirect;
+    k.cm .add_combo ( cg().k(S).m(caps).s(msD),   ag().fsc(fsc).sticky().activate() );
 
-    // and we'll allow wheel snapshot-switch on this, so lets refresh the snapshot on trigger (via sw Alt-Shift-F15)
-    k.cm .add_combo ( cg().k(S).m(caps).s(msD).no_rpt(),   ag().af (SnapListRefresh.send_af()) );
+    // and upon activation, lets also refresh the snapshot on trigger (via sw Alt-Shift-F15)
+    k.cm .add_combo ( cg() .fsc(fsc).sticky().activated(),   ag().af(SnapListRefresh.send_af()) );
 
     // and enable wheel to do snapshot-switch (as in the actual snap-switch sfsc)
     k.cm .add_combo ( cg().whl().bkwd().m(caps).fsc(fsc),   ag().af (SnapListSwitchNext.send_af()) );
@@ -1950,8 +1973,8 @@ fn setup_switch_windows_direct_sfsc (k:KR) {
 fn setup_switch_desktop_sfsc (k:KR) {
     // caps-win-d as fsc for desktop moves .. w jk arrow keys, as well as wheel
 
-    let fsc = FSC::DesktopSwitch.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(D).no_rpt().m(caps).m(lwin) );
+    let fsc = FSC::DesktopSwitch;
+    k.cm .add_combo ( cg().k(D).no_rpt().m(caps).m(lwin),   ag().fsc(fsc).sticky().activate() );
 
     k.cm .add_combo ( cg().k(J    ).m(caps).fsc(fsc),   ag().k(ExtLeft ).m(win).m(ctrl) );
     k.cm .add_combo ( cg().k(K    ).m(caps).fsc(fsc),   ag().k(ExtRight).m(win).m(ctrl) );
@@ -1969,8 +1992,8 @@ fn setup_switch_desktop_sfsc (k:KR) {
 fn setup_tab_nav_sfsc (k:KR) {
     // fsc : caps-e-w .. sticky
     // note that e-w is 2wsx and only works w/ rolling press (must release e before releasing w)
-    let fsc = FSC::TabsDirect.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(W).no_rpt().m(caps).s(msE) );
+    let fsc = FSC::TabsDirect;
+    k.cm .add_combo ( cg().k(W).no_rpt().m(caps).s(msE),   ag().fsc(fsc).sticky().activate() );
 
     // (note that these have been kept uniform between IDE, chrome, npp, explorer, dopus etc)
     let tab_nav_right = ag().k(PageDown).m(ctrl);
@@ -2010,9 +2033,9 @@ fn setup_caps_tab_sfsc (k:KR) {
     // plus, chrome etc can use similar direct tab nav w mouse support .. hence this grouping (vs separately for IDE)
 
     // fscs : caps-tab or ctrl-tab or caps-e-tab .. but only for non-popup group .. (aka similar to when caps-e-wheel works)
-    let fsc = FSC::CapsTabs.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab) .m(caps)        .c(tabs_popup_not_fgnd()) );
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab) .m(caps).s(msE) .c(tabs_popup_not_fgnd()) );
+    let fsc = FSC::CapsTabs;
+    k.cm .add_combo ( cg().k(Tab) .m(caps)        .c(tabs_popup_not_fgnd()),    ag().fsc(fsc).sticky().activate() );
+    k.cm .add_combo ( cg().k(Tab) .m(caps).s(msE) .c(tabs_popup_not_fgnd()),    ag().fsc(fsc).sticky().activate() );
 
     let tab_nav_right = ag().k(PageDown).m(ctrl);
     let tab_nav_left  = ag().k(PageUp  ).m(ctrl);
@@ -2045,10 +2068,10 @@ fn setup_caps_tab_popup_sfsc (k:KR) {
     // note also that there's also separate tab-nav two-stroke combos .. this is specifically for ctrl-tab nav
 
     // fscs : caps-tab or ctrl-tab or caps-ctrl-tab
-    let fsc = FSC::CapsTabsPopup.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab).m(caps)         .c(tabs_popup_fgnd()) );
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab).m(ctrl)         .c(tabs_popup_fgnd()) );
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(Tab).m(ctrl).m(caps) .c(tabs_popup_fgnd()) );
+    let fsc = FSC::CapsTabsPopup;
+    k.cm .add_combo ( cg().k(Tab).m(caps)         .c(tabs_popup_fgnd()),   ag().fsc(fsc).sticky().activate() );
+    k.cm .add_combo ( cg().k(Tab).m(ctrl)         .c(tabs_popup_fgnd()),   ag().fsc(fsc).sticky().activate() );
+    k.cm .add_combo ( cg().k(Tab).m(ctrl).m(caps) .c(tabs_popup_fgnd()),   ag().fsc(fsc).sticky().activate() );
 
     // in addition to just registering the fsc action, we also want the Tab to actually send itself out
     let af_caps_tab : AF = Arc::new (move || { k.ks.mod_keys.lctrl.ensure_active(); Tab.press_release(); } );
@@ -2118,7 +2141,7 @@ fn setup_caps_rbtn_wheel_tabs_sfsc (k:KR) {
     // and we could let rbtn-scroll state auto clear by default rbtn-rel handling, but since we want to exit fsc, we'll define our own rbtn-rel
     // (and upon defining our fsc rbtn-rel, the general wildcarded rel wont trigger, so we'll handle all rbtn-rel cleanup there too)
 
-    let fsc = FSC::CapsRbtnWheel_Tabs.ch();
+    let fsc = FSC::CapsRbtnWheel_Tabs;
     let wel = k.wel;
     let cc = ks_cond ( move |ks| {
         // we need rbtn down but dont want to overlay ctrl-tab if we're already doing alt-tab
@@ -2131,7 +2154,7 @@ fn setup_caps_rbtn_wheel_tabs_sfsc (k:KR) {
     fn gen_rbtn_wheel_af (dir_is_bkwd:bool, k:KR) -> AF {
         Arc::new ( move || {
             k.ks.mouse.rbtn.pending.clear(); k.ks.mouse.mbtn.pending.clear();
-            k.ks.activate_sticky_fsc (FSC::CapsRbtnWheel_Tabs.ch());   // <- this will clear upon rbtn or caps release
+            k.ks.activate_sticky_fsc (FSC::CapsRbtnWheel_Tabs);   // <- this will clear upon rbtn or caps release
             k.ks.in_right_btn_scroll_state.set();                      // <- this piggybacks rbtn-scroll mechanism ..
             k.ks.mod_keys.lctrl.ensure_active();                       // .. which ensures ctrl-rel on caps-up etc
             if !dir_is_bkwd {
@@ -2168,10 +2191,9 @@ fn setup_window_action_sfsc (k:KR) {
     //  - whl fwd/bkwd .. caps-only OR w/ d -> left/right .. w/ e -> up/dn .. w f/fd/fe -> snap .. r/rd/re -> resize
     //  - toggles: u -> vertmax .. m -> max .. n -> min .. t -> always-on-top .. b -> border/titlebar
 
-    let fsc = FSC::WindowActions.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(W).no_rpt().m(caps).m(lwin) );      // caps-win-w  as fsc
-
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(W).no_rpt().m(caps).m(lalt) );      // caps-alt-w  as fsc too
+    let fsc = FSC::WindowActions;
+    k.cm .add_combo ( cg().k(W).no_rpt().m(caps).m(lwin),    ag().fsc(fsc).sticky().activate() );      // caps-win-w  as fsc
+    k.cm .add_combo ( cg().k(W).no_rpt().m(caps).m(lalt),    ag().fsc(fsc).sticky().activate() );      // caps-alt-w  as fsc too
 
     // - j/k/i/comma .. caps-only -> move .. w/ F -> snap .. w/ R -> resize ..
     let setup_win_move_key = |key:Key, dx:i32, dy:i32, side_t:RectEdgeSide| {
@@ -2224,18 +2246,18 @@ fn setup_window_action_sfsc (k:KR) {
 fn setup_kbd_pointer_sfsc (k:KR) {
 
     // fsc : caps-e-e-P .. sticky
-    let fsc = FSC::KbdPointer.ch();
+    let fsc = FSC::KbdPointer;
 
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().k(P).no_rpt().m(caps).s(msE_dbl) );
+    k.cm .add_combo ( cg().k(P).no_rpt().m(caps).s(msE_dbl),   ag().fsc(fsc).sticky().activate() );
     // ^^ this is actually the most ergonomic to use for quick editing, esp to put multi-caret .. cf the standard caps-q-p, or caps-qw-p triggers
 
     // fsc : caps-q-P .. sticky
     // we've been registering independent stickies under caps-q-<?> for easier recall, so might as well add that
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg() .k(P).no_rpt() .m(caps).s(msQ) );
+    k.cm .add_combo ( cg().k(P).no_rpt().m(caps).s(msQ),   ag().fsc(fsc).sticky().activate() );
 
     // fsc : caps-qw-P .. latching
     // we'll also co-register it under common latch-init fsc for latching mode on the same fsc!
-    k.cm .register_combo_latching_first_stroke ( fsc,  cg() .k(P).no_rpt() .m(caps) .fsc(FSC::LatchInit.ch()) );
+    k.cm .add_combo ( cg().k(P).no_rpt().m(caps).fsc(FSC::LatchInit),   ag().fsc(fsc).latching().activate() );
 
     let v : i32 = 30;
 
@@ -2273,8 +2295,9 @@ fn setup_kbd_pointer_sfsc (k:KR) {
 
 fn setup_wheel_arrows_lfsc (k:KR) {
     // fsc : caps-qw-A --> wheel to arrows mode (latching)
-    let fsc = FSC::WheelArrows.ch();
-    k.cm .register_combo_latching_first_stroke ( fsc,  cg() .k(A).no_rpt() .m(caps) .fsc(FSC::LatchInit.ch()) );
+    let fsc = FSC::WheelArrows;
+    k.cm .add_combo ( cg().k(A).no_rpt().m(caps) .fsc(FSC::LatchInit),   ag().fsc(fsc).latching().activate() );
+
 
     // turn regular wheel scroll into arrow-nav
     k.cm .add_combo ( cg().whl().bkwd().fsc(fsc),  ag().k(ExtDown) );
@@ -2290,8 +2313,8 @@ fn setup_wheel_arrows_lfsc (k:KR) {
 
 fn setup_win_dusky_sfsc (k:KR) {
     // fsc : caps-f-b --> toggle dusky .. j/k cycle through effects
-    let fsc = FSC::WinDusky.ch();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg() .k(B).no_rpt() .m(caps).s(msF) );
+    let fsc = FSC::WinDusky;
+    k.cm .add_combo ( cg() .k(B).no_rpt() .m(caps).s(msF),   ag().fsc(fsc).sticky().activate() );
 
     // we'll make the fsc trigger itself do the toggling as well
     //k.cm .add_combo ( cg().k(B).m(caps).s(msF),  ag().k(I).m(win).m(alt) );
@@ -2327,8 +2350,8 @@ fn setup_win_dusky_sfsc (k:KR) {
 fn setup_ide_diff_nav_lfsc (k:KR) {
 
     // fsc : caps-qw-D -> diff nav mode .. (latching)
-    let fsc = FSC::WheelDiff.ch();
-    k.cm .register_combo_latching_first_stroke ( fsc,  cg() .k(D).no_rpt() .m(caps) .fsc(FSC::LatchInit.ch()) );
+    let fsc = FSC::WheelDiff;
+    k.cm .add_combo ( cg().k(D).no_rpt().m(caps) .fsc(FSC::LatchInit),   ag().fsc(fsc).latching().activate() );
 
     // ^^ we've put this in latching fsc .. and made even regular wheel (w/o caps) do diff nav ..
     // .. (so we'll have to clear out the latched-fsc (e.g via caps-qq etc) before the wheel reverts to normal!)
@@ -2777,8 +2800,8 @@ fn setup_gaming_combos (k:KR) {
     let pc = || fg_cond (|fg| ExeGroups::check (&fg.exe) == ExeGroups::Browser && fg.title.contains("Strange"));
 
     // fsc : caps-qw-C -> og macro mode .. (latching)
-    let fsc = FSC::GamingOG.ch();
-    k.cm .register_combo_latching_first_stroke ( fsc,  cg() .k(C).no_rpt() .m(caps) .fsc(FSC::LatchInit.ch()) );
+    let fsc = FSC::GamingOG;
+    k.cm .add_combo ( cg().k(C).no_rpt().m(caps) .fsc(FSC::LatchInit),   ag().fsc(fsc).latching().activate() );
 
     k.cm .add_combo ( cg().k(Left  ) .fsc(fsc) .c(pc()),   ag().af (gen_pointed_v2 ( xo         , y, Some(Escape))) );
     k.cm .add_combo ( cg().k(Down  ) .fsc(fsc) .c(pc()),   ag().af (gen_pointed_v2 ( xo + 1 * xd, y, Some(Escape))) );
@@ -2835,24 +2858,24 @@ fn setup_quick_bar (k:KR) {
     // so we'll put a fsc on lbtn-dn when rbtn-dn .. (unless rbtn-switche etc active)
     // then we'll put another fsc on the lbtn-up while rbtn-dn and in the above fsc
 
-    let (fsc_pre, fsc) = (FSC::QuickBarPre.ch(), FSC::QuickBar.ch());
+    let (fsc_pre, fsc) = (FSC::QuickBarPre, FSC::QuickBar);
 
     // first we'll set up the first-step (lbtn-down)
     let pre_cond = ks_cond (|ks| {
         ks.mouse.lbtn.down.is_set() &&
             // hmm !check_switche_fgnd(wel) &&
-            !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs.ch())
+            !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs)
     } );
     let pre_cond = || pre_cond.clone();
-    k.cm .register_combo_sticky_first_stroke ( fsc_pre,  cg().mbtn(RightButton) .c(pre_cond()) );
+    k.cm .add_combo ( cg().mbtn(RightButton) .c(pre_cond()),    ag().fsc(fsc_pre).sticky().activate() );
 
 
     // next, we can setup the second step (lbtn-dn -> rbtn-dn)
     let cond = ks_cond (|ks| {
-        ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs.ch())
+        ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs)
     } );
     let cond = || cond.clone();
-    k.cm .register_combo_sticky_first_stroke ( fsc,  cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc_pre) );
+    k.cm .add_combo ( cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc_pre),    ag().fsc(fsc).sticky().activate() );
 
 
     // and we'll set the same trigger to also bring up the quick-bar
@@ -2881,29 +2904,9 @@ fn setup_quick_bar (k:KR) {
 
 
 
-    // and we'll setup kbd only combos to toggle quick-bar too .. leaves it persistent
+    // and we'll setup win-A (A for ActionGrid) to toggle quick-bar too .. leaves it persistent
     let qbar_toggle = Arc::new (move || k.qbar.toggle());
-    let qbar_toggle = || qbar_toggle.clone();
-    // caps-caps-A --> bring up Action Grid
-    k.cm.add_combo ( cg().k(A).m(caps_dbl),     ag().af (qbar_toggle()));
-
-    // we'll also setup caps-a-a for ergonomics (can be useful where the first ctrl-a is harmless)
-    k.cm.add_combo ( cg().k(A).dbl().m(caps),   ag().af (qbar_toggle()));
-
-    // and we'll overload yet another invocation on caps-q with a/o .. we'll see if it sees use
-    k.cm.add_combo ( cg().k(A).m(caps).s(msQ),  ag().af (qbar_toggle()));
-    k.cm.add_combo ( cg().k(O).m(caps).s(msQ),  ag().af (qbar_toggle()));
-    // ^^ we could have tried to have this also enter the fsc state .. (with a bit of manual toggle management here)
-    // However, we've decided NOT to do that, as not doing so means the quick-bar persists over [caps/mod]-rel etc clearing fscs
-    // Further, since we only care about wheel actions in this fsc, and w/o alt/ctrl, they work decently from regular fallback
-
-    // the caps-caps combos seem to be leading to caps-pinky strain .. cant that .. so we'll have alt alternative
-    k.cm .add_combo ( cg().k(A).m(lalt_dbl),   ag().af (qbar_toggle()));
-    k.cm .add_combo ( cg().k(B).m(lalt_dbl),   ag().af (qbar_toggle()));
-    k.cm .add_combo ( cg().k(Q).m(lalt_dbl),   ag().af (qbar_toggle()));
-
-    // even better, we'll just do win-A (A for action-grid)
-    k.cm .add_combo ( cg().k(A).m(lwin),   ag().af (qbar_toggle()));
+    k.cm .add_combo ( cg().k(A).m(lwin),   ag().af (qbar_toggle));
 
 
     // for cleanup, we'll setup the rbtn-rel to hide the quick-bar and clear out of the state and related flags etc
@@ -2920,7 +2923,8 @@ fn setup_quick_bar (k:KR) {
 
     // and if we get kicked out of this state by anything else, we still want to hide the quick-bar
     let fsc_clear_af = Arc::new ( move || k.qbar.handle_invocation_clear() );
-    k.cm.register_af_sticky_first_stroke_cleared (fsc, fsc_clear_af);
+    k.cm .add_combo ( cg() .fsc(fsc).sticky().cleared(),   ag().af (fsc_clear_af) );
+
 
 
     // finally, we'll setup the wheels for this fsc by default here to just re-broadcast the wheels ..

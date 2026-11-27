@@ -279,45 +279,56 @@ impl KrustyState {
     }
 
 
+
     /// this is typically called upon caps-release, but users could manually call this for complex scenarios <br>
     /// (note that user-registered fsc-clearing AFs are bound separately to clearing event for this fsc)
-    pub fn clear_cur_sticky_fsc (&'static self) {
+    pub fn clear_sticky_fsc <ICH> (&'static self, fsc:ICH) where ICH : Into<ComboHash> {
+        let fsc : ComboHash = fsc.into();
         let sfsc = self.sticky_first_stroke.get();
-        if !sfsc.is_empty() {
+        if !sfsc.is_empty() && sfsc == fsc {
             //tracing::debug! ("clearing sticky fsc: {:?}", sfsc);
             self.sticky_first_stroke.clear();
-
             if self.latching_first_stroke.is_empty() {
                 Cursors::instance().apply_norm()
-            } else { Cursors::instance().apply_lfsc() }
-
+            } else {
+                Cursors::instance().apply_lfsc()
+            }
             // we'll inject an event to trigger user-registered clearing actions .. (which goes to queue)
-            Self::inject_event_sticky_fsc_cleared(sfsc);
+            Self::inject_fsc_event (sfsc, FscEvent_T::Fsc_Sticky_Cleared);
         }
     }
+    pub fn clear_cur_sticky_fsc (&'static self) {
+        self.clear_sticky_fsc (self.sticky_first_stroke.get())
+    }
+
     /// this is called upon combo-af of explicit latch-clearing combo, but users could manually call this for complex scenarios <br>
     /// (note that user-registered fsc-clearing AFs are bound separately to clearing event for this fsc)
-    pub fn clear_cur_latching_fsc (&'static self) {
-        //tracing::debug! ("clearing latching fsc: {:?}", last_lfsc);
+    pub fn clear_latching_fsc <ICH> (&'static self, fsc:ICH) where ICH : Into<ComboHash> {
+        let fsc : ComboHash = fsc.into();
         let last_lfsc = self.latching_first_stroke.get();
-        if last_lfsc.is_empty() {
+        tracing::info! ("Clearing [Latching FSC] : {:?}", last_lfsc);
+        if last_lfsc.is_empty() || fsc != last_lfsc {
             blip_cursor(2);
         } else {
             self.latching_first_stroke.clear();
-
             if self.sticky_first_stroke.is_empty() {
                 Cursors::instance().apply_norm()
             } else {
                 Cursors::instance().apply_sfsc_w_norm_flash()
             }
-
-            Self::inject_event_latching_fsc_cleared (last_lfsc);
+            Self::inject_fsc_event (last_lfsc, FscEvent_T::Fsc_Latching_Cleared);
         }
     }
+    pub fn clear_cur_latching_fsc (&'static self) {
+        self.clear_latching_fsc (self.latching_first_stroke.get())
+    }
+
+
     /// this action is typically auto registered for combos that trigger sticky fscs
-    pub fn activate_sticky_fsc (&'static self, fsc:ComboHash) {
+    pub fn activate_sticky_fsc <ICH> (&'static self, fsc:ICH) where ICH : Into<ComboHash> {
         // sticky-fscs are typically required to have some mod-key in them and are active until all modkeys are released
         // .. however, we no longer gate them by checking mk-down before activation to accommodate complex user-drive use-cases
+        let fsc : ComboHash = fsc.into();
         let last_sfsc = self.sticky_first_stroke.get();
         if fsc != last_sfsc {
             //tracing::debug! ("activating sticky fsc: {:?}", fsc);
@@ -327,18 +338,22 @@ impl KrustyState {
             Cursors::instance().apply_sfsc();
             if !last_sfsc.is_empty() {
                 // we'll inject (into the queue) the last fsc cleared event so any user registered action can run
-                Self::inject_event_sticky_fsc_cleared (last_sfsc)
+                Self::inject_fsc_event (last_sfsc, FscEvent_T::Fsc_Sticky_Cleared);
             }
+            Self::inject_fsc_event (fsc, FscEvent_T::Fsc_Sticky_Activated);
         }
     }
+
     /// this action is typically auto registered for combos that trigger latching fscs
-    pub fn activate_latching_fsc (&'static self, fsc:ComboHash) {
-        //tracing::debug! ("activating latching fsc: {:?}", fsc);
+    pub fn activate_latching_fsc <ICH> (&'static self, fsc:ICH) where ICH : Into<ComboHash> {
+        let fsc : ComboHash = fsc.into();
+        tracing::info! ("Activating [Latching FSC] : {:?}", fsc);
         let last_lfsc = self.latching_first_stroke.get();
         if !last_lfsc.is_empty() {
-            Self::inject_event_latching_fsc_cleared (last_lfsc)
+            Self::inject_fsc_event (last_lfsc, FscEvent_T::Fsc_Latching_Cleared);
         }
         self.latching_first_stroke.store(fsc);
+        Self::inject_fsc_event (fsc, FscEvent_T::Fsc_Latching_Activated);
 
         // we'll provide visual feedback via cursor colors/flashing
         if self.sticky_first_stroke.is_empty() {
@@ -349,15 +364,9 @@ impl KrustyState {
     }
 
 
-    pub fn inject_event_sticky_fsc_cleared (fsc:ComboHash) {
-        //tracing::debug! ("injecting sticky fsc cleared action for : {:?}", fsc);
-        InputProcessor::instance() .inject_fsc_event ( fsc,  FscEvent_T::Fsc_Sticky_Cleared )
-        // ^^ this will immediately call input-processor with this event .. which will lookup bindings for it ..
-        // .. and if it has queued cb type bindings (as intended), those cbs will get sent to af-queue for in-order processing
-    }
-    pub fn inject_event_latching_fsc_cleared (fsc:ComboHash) {
-        //tracing::debug! ("injecting latching fsc cleared action for : {:?}", fsc);
-        InputProcessor::instance() .inject_fsc_event ( fsc, FscEvent_T::Fsc_Latching_Cleared )
+    pub fn inject_fsc_event <ICH> (fsc:ICH, fsc_ev:FscEvent_T) where ICH : Into<ComboHash> {
+        //tracing::debug! ("injecting [{fsc_ev:?}] for {fsc:?}");
+        InputProcessor::instance() .inject_fsc_event ( fsc.into(), fsc_ev );
     }
 
 

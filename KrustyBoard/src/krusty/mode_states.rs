@@ -140,8 +140,7 @@ impl ModeState {
         // now we can build the actual binding actions
         // (note that we want flags set here to be available during combo proc .. but either inline or afq are still ok for that)
         let cb = EvCbFn_Inline ( Arc::new ( move |ev:Event| {
-            let is_repeat = if let EventDat::key_event {is_repeat, ..} = ev.dat { is_repeat } else { false };
-            let is_repeat = is_repeat || self.down.is_set();
+            let is_repeat = check_rpt_key (&ev) || self.down.is_set();
             // ^^ in this particular case, we want to disable 'repeats' even despite intervening kdns (which resets lower level is_repeat flag)
             // (and checking the lower level flag makes it more robust against timing issues since we push the setting of flag to af-queue!)
             if !is_repeat {
