@@ -1,6 +1,5 @@
 
-use std::sync::{Mutex, OnceLock, LazyLock};
-use std::time::Instant;
+use std::sync::{OnceLock, LazyLock};
 use std::collections::HashMap;
 
 use include_dir::{include_dir, Dir};
@@ -48,20 +47,20 @@ fn init_icons (ctx: &egui::Context) {
 
     ICONS .get_or_init ( ||  Icons {
         _private :  (),
-        bright     :  load ( "brightness",  "brightness-01-2.png",  24,  24 ),
-        volume     :  load ( "volume",      "volume-01-2.png",      18,  18 ),
+        bright     :  load ( "brightness",  "brightness-02-2.png",  24,  24 ),
+        volume     :  load ( "volume",      "volume-02-2.png",      18,  18 ),
         tracks     :  load ( "play-pause",  "play-pause-01-2.png",  14,  14 ),
         scrub      :  load ( "scrub-fwd",   "scrub-fwd-01-2.png",   18,  18 ),
-        switche    :  load ( "switche",     "switche-01-2.png",     18,  18 ),
-        sw_blind   :  load ( "sw-blind",    "sw-blind-01-2.png",    28,  16 ),
+        switche    :  load ( "switche",     "switche-02-2.png",     18,  18 ),
+        sw_blind   :  load ( "sw-blind",    "sw-blind-02-2.png",    28,  16 ),
         tabs       :  load ( "tabs",        "tabs-03-2.png",        26,  14 ),
         tabs_blind :  load ( "tabs-blind",  "tabs-blind-03-2.png",  36,  16 ),
-        refresh    :  load ( "refresh",     "refresh-01-2.png",     16,  16 ),
+        refresh    :  load ( "refresh",     "refresh-02-2.png",     16,  16 ),
         min_back   :  load ( "min_back",    "min-back-03-2.png",    20,  20 ),
         arrows     :  load ( "arrows",      "arrows-01-2.png",      20,  20 ),
-        diff       :  load ( "diff",        "diff-02-h40-2.png",    30,  20 ),
-        darken_pg  :  load ( "darken_pg",   "darken-pg-03-3.png",   36,  24 ),
-        darken_im  :  load ( "darken_im",   "darken-im-03-2.png",   36,  24 ),
+        diff       :  load ( "diff",        "diff-03-2.png",        30,  20 ),
+        darken_pg  :  load ( "darken_pg",   "darken-pg-04-2.png",   36,  24 ),
+        darken_im  :  load ( "darken_im",   "darken-im-04-2.png",   36,  24 ),
     } );
 
 }
@@ -166,6 +165,7 @@ pub fn setup_qbar_grid (k:KR) {
     // for default grid positioning, we'll start just a bit towards the top-right corner
     let start_pos = Point { x: 3840-450, y: 250 };
     let default_pos = Arc::new ( PointAtomic::new (start_pos) );
+    // ^^ Note that since w started persisting grid pos to conf file, sharing position Arcs between grids doesnt make much sense
 
     // helper for grid construction
     let build_action_grid = |label: &str, grid: Vec<Vec<Arc<ActionCell>>>, cur_pos: Arc<PointAtomic>| {
@@ -192,6 +192,10 @@ pub fn setup_qbar_grid (k:KR) {
         default_pos.clone()
     );
 
+    // we'll make one for terminals, but for now, we'll keep the same grid layout
+    // (having this separate will let it start being persisted separately)
+    let terminal = build_action_grid ("terminal", base.grid.clone(), default_pos.clone());
+
     // ide specific
     let ide = build_action_grid ( "ide",
         vec! (
@@ -199,7 +203,6 @@ pub fn setup_qbar_grid (k:KR) {
             vec! ( c(TabsBlind),  c(Tabs),       c(Media)      ),
             vec! ( c(Arrows),     c(Diff),       c(MinBack)    ),
         ),
-        // ^^ we'll set IDE qbar-grid positioning to be remembered separately
         Arc::new ( PointAtomic::new (start_pos) )
     );
 
@@ -210,7 +213,7 @@ pub fn setup_qbar_grid (k:KR) {
             vec! ( c(TabsBlind),  c(Refresh),    c(Media)      ),
             vec! ( c(PageDark),   c(ImageDark),  c(MinBack)    ),
         ),
-        default_pos.clone()
+        Arc::new ( PointAtomic::new (start_pos) )
     );
 
     // TradingView
@@ -251,9 +254,10 @@ pub fn setup_qbar_grid (k:KR) {
         // .. for gamgee, the btnd wont work well (esp the hide btn) if last fgnd has qbar on, but general qbar is off .. oh well
         let next_grid = match ExeGroups::check (fi.exe.as_str()) {
             Switche | Gamgee | Dusky | Krusty => last_grid.as_ref().unwrap_or(&base),
-            Browser => &web,
-            IDE     => &ide,
-            _       => &base,
+            Browser  => &web,
+            Terminal => &terminal,
+            IDE      => &ide,
+            _        => &base,
         }.clone();
         next_grid
 
@@ -331,64 +335,14 @@ fn cmb_media (media: Cell_T, k:KR) {
 
 /// __** Switche Task Switching **__
 fn cmb_switche (switche: Cell_T, k:KR) {
-    let ks = k.ks;
 
-    let sw_wh_af = Arc::new ( move || {
-        // this is a lil funky, because we want to get into alt-tab and clear out fsc (which will hide qbar) ..
-        // then upon rbtn release, alt will be ensured-inactive, and that will activate sw selection like it should!
-        // But in qbar persistent mode, we dont want it armed, so we'll immediately disarm it
-        // (Note that sending shift-tabs wont work here coz switche hook checks for physical shift down)
+    // Todo .. this cell should really just be removed  !!
+    // .. Its superfluous, has no good ui, the rbtn-wheel switche invocation is better in almost every way etc
+    // .. we'll let it be for now in its reduced and harmlessly useless state, but it should be replaced w something else more useful
 
-        // we'll want a guard against re-entrancy as wheel spin can be fast, and our invocation scheme needs delays
-        static stamp: LazyLock<Mutex<Instant>> = LazyLock::new (|| Mutex::new (Instant::now()));
-        if let Ok (mut t_last) = stamp.lock()  &&  t_last.elapsed().as_millis() > 200 {
-            *t_last = Instant::now();
-        } else { return }
+    k.cm .add_combo ( cg().qc(switche).ev(WheelBkwd),  ag().af (SwitchePipeCmd::ScrollDown.send_af()) );
+    k.cm .add_combo ( cg().qc(switche).ev(WheelFrwd),  ag().af (SwitchePipeCmd::ScrollUp.send_af()) );
 
-        thread::spawn ( move || {
-            // ^^ we'll need delays so we spawn out
-            ks.clear_cur_sticky_fsc();
-            // ^^ this will also do a hide if we were in fsc (ie. not persistent)
-            thread::sleep (Duration::from_millis(100));
-            // ^^ this delay helps avoid the fgnd changes from qb hide while switche is coming up switche
-            ks.mod_keys.lalt.ensure_active();
-            Tab.press_release();
-            if ks.mouse.rbtn.down.is_set() {
-                ks.in_right_btn_scroll_state.set();
-                // ^^ this will prime the rbtn release to activate selection
-            } else {
-                // and if in persistent mode (rbtn not held), we want to disarm and release Alt)
-                thread::sleep (Duration::from_millis(100));
-                // ^^ let switche hear the alt-tab and its popup come up armed
-                Space.press_release();
-                ks.mod_keys.lalt.ensure_inactive();
-            }
-        } );
-    } );
-
-    // lets also kick it once to get the lazy cached Instant fill up (else it would ignore first call)
-    sw_wh_af();
-
-    k.cm .add_combo ( cg().qc(switche).ev(WheelBkwd).wcm(lalt),  ag().af (sw_wh_af.clone()) );   // invoke switche
-    k.cm .add_combo ( cg().qc(switche).ev(WheelFrwd).wcm(lalt),  ag().af (sw_wh_af.clone()) );   // invoke switche
-    // ^^ the lalt wc is simply cause we do some lalt mucking about inside the AF for this
-
-    let sw_release = {
-        // scrolls here bring up switche, so a click can do sw selection activation .. (no click-to-close as thad be confusing)
-        // (^^ we're putting this on release (cf click) coz clicks come out at release anyway, except if held too long, theres nothing)
-        let select = ag().k(Space).m(lctrl).mkg_nw().gen_af();    // again ctrl-alt-space is the most harmless (cf Enter)
-        Arc::new ( move || {
-            if k.wel.fg_eval (check_switche_fgnd) {
-                if ks.mod_keys.lalt.active.is_set() {       // if Alt is active we're prob still in qbar sw cell
-                    select();                               // so first disarm
-                    ks.mod_keys.lalt.ensure_inactive();     // then release Alt
-                }
-                select();    // and this one to actually activate the selection
-            }
-            // (could have sent Enter etc too, but those have more consequences if they land on other windows)
-        } )
-    };
-    k.cm .add_combo ( cg().qc(switche).ev(Release).wcm(lalt),  ag().af(sw_release) );
 }
 
 

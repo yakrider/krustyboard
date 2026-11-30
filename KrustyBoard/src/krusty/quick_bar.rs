@@ -11,7 +11,8 @@ use eframe::epaint::{Color32, Vec2};
 use egui::{Align2, Context, FontFamily, FontId, PointerButton, StrokeKind, TextureHandle, ViewportBuilder};
 use tao::rwh_06::{HasWindowHandle, RawWindowHandle};
 
-use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, HWND_TOPMOST, SW_MINIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SWP_NOZORDER, SWP_NOMOVE, SWP_ASYNCWINDOWPOS, HWND_BOTTOM};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, SetWindowPlacement, SetWindowPos, ShowWindow, HWND_TOPMOST, SW_MINIMIZE, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT};
 
 use crate::*;
 
@@ -356,27 +357,18 @@ impl QuickBar {
 
         let hwnd = Hwnd (self.hwnd.load(Ordering::Relaxed));
 
-        // want to hide and minimze .. (coz due to egui bug, minimized windows stop event-loop but hidden windows dont!)
-        // .. but then when we bring it back, it will have to be shown/restored before locating it, which causes flashing
-        // .. so we'd rather move this off-screen first before we minimize it ..
-        // .. but OS doesnt let us move it off-screen via SetWindowPos, so instead we'll set it to zero-sized at zero co-ords
         unsafe {
-            //SetWindowPos (hwnd, HWND_BOTTOM, -200, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-            // ^^ off-screen co-ords seem to get adjusted, so we'll instead make it to zero-sized square at zero co-ords
-            let _ = SetWindowPos (hwnd.into(), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOACTIVATE);
-
-            //ShowWindow (hwnd, SW_HIDE);
-            // ^^ cant do that, will make one core busy wait!
+            //let _ = ShowWindow (hwnd.into(), SW_HIDE);
             let _ = ShowWindow (hwnd.into(), SW_MINIMIZE);
+            // ^^ gotta use minimize coz due to eframe bug, minimizing stops event-loop but 'hidden' has it busy-waiting !!
         }
     }
 
 
     pub fn show (&self, persist:bool, at_cursor:bool) {
 
-        // we're going to hide/unhide manually, as sending Viewport cmd to unset visible appears irreversible (egui bug)
-        // .. and on top, hidden egui windows seem to not stop event-loop and therefore consume cpu .. so we'll have to minimze instead
-        // .. but if we're just doing minimize, we'd rather also set window size to zero etc to avoid them showing up user actions etc
+        // we're going to minimize/restore manually, as sending Viewport cmd to unset visible appears irreversible (egui bug)
+        // .. and on top, hidden egui windows seem to not stop event-loop and therefore consume cpu .. so we'll minimize instead
         // and in general, sending egui viewport cmds to reposition etc seem unreliable, partly due to how they deal w seqeuening ..
         // e.g. windows reposition requires un-minimize to have happened first (not at same time) .. and egui queues up cmds and so on
         // so instead, we'll do most of that w win-api cmds directly which seem more robust and reliable
@@ -412,14 +404,22 @@ impl QuickBar {
         let px_sz = self.get_scaled_grid_px_sz (grid);
         let hwnd = Hwnd (self.hwnd.load(Ordering::Relaxed));
 
-        // we'll want to restore/unhide window .. (but not activate it as we'd rather it not immediately consume kbd events)
-        // and to move it to the right location .. (and this must come after un-minimize for the move to work)
+        // we want to restore/unhide and reposition qbar, but not have it be activated and steal focus
+        // now, SetWindowPos requires minimized windows to be restored, and that will cause flicker before repositioning
+        // hence the use of SetWindowPlacement which lets us do both together with a bit more hassle
         unsafe {
-            let _ = ShowWindow (hwnd.into(), SW_RESTORE);
-            let _ = SetWindowPos (
-                hwnd.into(), Some(HWND_TOPMOST), pos.x, pos.y, px_sz.width as _, px_sz.height as _, SWP_SHOWWINDOW | SWP_NOACTIVATE
-            );
-            // ^^ and this is since we couldnt put it off-screen, we resized to 0, so now have to restore size too
+            let mut wp = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let _ = GetWindowPlacement (hwnd.into(), &mut wp);
+            wp.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+            wp.rcNormalPosition = RECT {
+                left: pos.x, top: pos.y, right: pos.x + px_sz.width as i32, bottom: pos.y + px_sz.height as i32,
+            };
+            let _ = SetWindowPlacement (hwnd.into(), &wp);
+            // and finally we'll set it topmost
+            let _ = SetWindowPos (hwnd.into(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
 

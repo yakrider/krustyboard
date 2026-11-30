@@ -1,8 +1,9 @@
 #![allow (non_snake_case)]
 
 
-use std::thread::spawn;
+use std::thread;
 use std::sync::{OnceLock, RwLock};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND};
@@ -14,6 +15,12 @@ use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, EVENT_SYSTEM_FOR
 use crate::*;
 
 
+enum WinEvent {
+    Foreground (Hwnd),
+    TitleChanged (Hwnd),
+}
+
+
 #[derive (Debug, Default, Clone)]
 pub struct FgndInfo {
     pub hwnd  : Hwnd,
@@ -23,6 +30,7 @@ pub struct FgndInfo {
     pub class : String,
 }
 
+
 pub struct WinEventsListener {
 
     pub is_hooked : Flag,
@@ -31,23 +39,41 @@ pub struct WinEventsListener {
     // we'll hold a hwnd ref for q-bar window to discount during fgnd tracking
     self_hwnd : AtomicIsize,
 
+    // just a local queue for processing hook event before injecting into main input-processor event queue
+    work_queue : Sender <WinEvent>,
+
     // and we'll grab an InputProcessor ref during init (to pump fgnd events through)
     iproc : &'static InputProcessor,
+
 }
 
 
 impl WinEventsListener {
 
     pub fn instance () -> &'static WinEventsListener {
-        static INSTANCE: OnceLock <WinEventsListener> = OnceLock::new();
-        INSTANCE .get_or_init ( || {
-            WinEventsListener {
-                is_hooked : Flag::default(),
-                fgnd_info : RwLock::new ( FgndInfo::default() ),
-                self_hwnd : AtomicIsize::default(),
-                iproc     : InputProcessor::instance(),
-            }
+        static INSTANCE: OnceLock <&'static WinEventsListener> = OnceLock::new();
+
+        *INSTANCE .get_or_init ( || {
+
+            let (win_evs_sender, win_evs_receiver) = channel();
+
+            let wel: &'static WinEventsListener = Box::leak (Box::new (WinEventsListener {
+                is_hooked  : Flag::default(),
+                fgnd_info  : RwLock::new ( FgndInfo::default() ),
+                self_hwnd  : AtomicIsize::default(),
+                work_queue : win_evs_sender,
+                iproc      : InputProcessor::instance(),
+            } ) );
+
+            // now lets start our local worker thread
+            thread::spawn (move || {
+                while let Ok(event) = win_evs_receiver.recv() {
+                    wel.process_win_event(event)
+                }
+            } );
+
             // in theory, we could setup-hooks here before returning, but we'll instead let user-code do that, e.g. based on configs
+            wel
         } )
     }
 
@@ -66,15 +92,15 @@ impl WinEventsListener {
             0x800C : EVENT_OBJECT_NAMECHANGE        // e.g. when a window title changes
          */
 
-        // before we start listening to events, lets update the fgnd_info with the current fgnd window
-        self.proc_win_report__fgnd_hwnd (utils::win_get_fgnd());
-
         // if we already got setup once, we dont need to do it again
         if self.is_hooked.is_clear() { self.is_hooked.set(); } else { return }
 
+        // before we start listening to events, lets update the fgnd_info with the current fgnd window
+        self.enqueue_win_event (WinEvent::Foreground (utils::win_get_fgnd()));
+
         tracing::info! ("Starting Windows Events Listener..");
 
-        spawn ( move || unsafe {
+        thread::spawn ( move || unsafe {
             SetWinEventHook ( 0x0003, 0x0003, None, Some(Self::win_event_hook_cb), 0, 0, 0);
             SetWinEventHook ( 0x0017, 0x0017, None, Some(Self::win_event_hook_cb), 0, 0, 0);
             SetWinEventHook ( 0x800C, 0x800C, None, Some(Self::win_event_hook_cb), 0, 0, 0);
@@ -94,9 +120,9 @@ impl WinEventsListener {
             //let t = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis();
             //tracing::debug!("--> {:16} : hook event: 0x{:X}, hwnd:{:?}, id_object: 0x{:4X}", t, event, hwnd, id_object);
             match event {
-                EVENT_SYSTEM_FOREGROUND   =>  WinEventsListener::instance().proc_win_report__fgnd_hwnd     (hwnd.into()),
-                EVENT_SYSTEM_MINIMIZEEND  =>  WinEventsListener::instance().proc_win_report__fgnd_hwnd     (hwnd.into()),
-                EVENT_OBJECT_NAMECHANGE   =>  WinEventsListener::instance().proc_win_report__title_changed (hwnd.into()),
+                EVENT_SYSTEM_FOREGROUND   =>  WinEventsListener::instance().enqueue_win_event ( WinEvent::Foreground (hwnd.into())   ),
+                EVENT_SYSTEM_MINIMIZEEND  =>  WinEventsListener::instance().enqueue_win_event ( WinEvent::Foreground (hwnd.into())   ),
+                EVENT_OBJECT_NAMECHANGE   =>  WinEventsListener::instance().enqueue_win_event ( WinEvent::TitleChanged (hwnd.into()) ),
                 _ => { }
             }
         }
@@ -106,30 +132,38 @@ impl WinEventsListener {
         std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis()
     }
 
+    fn enqueue_win_event (&self, event: WinEvent) {
+        let _ = self.work_queue.send(event);
+    }
+
     pub fn record_self_hwnd (&self, hwnd:Hwnd) {
         self.self_hwnd.store (hwnd.0, Ordering::Relaxed)
     }
 
-    fn proc_win_report__title_changed (&'static self, hwnd:Hwnd) {
-        //tracing::debug! ("@{:?} title-changed: {:?}", self._stamp(), hwnd);
-        if self.fgnd_info.read() .is_ok_and (|fi| fi.hwnd == hwnd) {
-            spawn ( move || { self.update_fgnd_info_title(hwnd) } );
-        }
-    }
-    fn proc_win_report__fgnd_hwnd (&'static self, hwnd:Hwnd) {
-        //tracing::debug! ("@{:?} fgnd: {:?}", self._stamp(), hwnd);
-        if utils::check_window_visible(hwnd) {
-            spawn ( move || { self.update_fgnd_info(hwnd) } );
+
+    fn process_win_event (&self, event:WinEvent) {
+        match event {
+            WinEvent::Foreground (hwnd)   => self.update_fgnd_info (hwnd),
+            WinEvent::TitleChanged (hwnd) => self.update_fgnd_info_title (hwnd),
         }
     }
 
-    fn update_fgnd_info_title (&'static self, hwnd:Hwnd) {
+    fn update_fgnd_info_title (&self, hwnd:Hwnd) {
+        // we only care about title changes for the fgnd window being tracked!
+        if ! self.fgnd_info.read() .is_ok_and (|fi| fi.hwnd == hwnd) {
+            return
+        }
+        let title = utils::get_win_title(hwnd);
         let mut fi = self.fgnd_info.write().unwrap();
-        if fi.hwnd == hwnd { fi.title = utils::get_win_title(hwnd); }
+        if fi.hwnd == hwnd { fi.title = title; }
     }
-    fn update_fgnd_info (&'static self, hwnd:Hwnd) {
+
+    fn update_fgnd_info (&self, hwnd:Hwnd) {
         // we're going to filter out ourselves (if an hwnd has been stored for us)
         if hwnd == Hwnd (self.self_hwnd.load(Ordering::Relaxed)) {
+            return
+        }
+        if !utils::check_window_visible(hwnd) {
             return
         }
         let pid   = utils::get_pid_by_hwnd(hwnd);
@@ -143,12 +177,14 @@ impl WinEventsListener {
         // lets also exclude dusky overlays
         if info.class .contains ("WinDusky Overlay Host") { return }
 
-        // we'll then push out an event on fgnd change for whoever wants to set bindings to it
-        self.iproc .inject_fgnd_event (info.hwnd);
-
-        // and update our fgnd-info cache
+        // lets first update our fgnd-info cache
+        let hwnd = info.hwnd;
         *self.fgnd_info.write().unwrap() = info;
+
+        // then push out an event for whoever wants to respond to it downstream
+        self.iproc .inject_fgnd_event (hwnd);
     }
+
 
     pub fn fg_eval <FGFN> (&'static self, fgfn: FGFN) -> bool
         where FGFN : Fn (&FgndInfo) -> bool + Send + Sync + 'static

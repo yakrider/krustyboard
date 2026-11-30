@@ -162,10 +162,6 @@ pub struct KrustyState {
     /// win-groups obj maanges the qks[1-4] associated window-grouping functionalty
     pub win_groups: &'static WinGroups,
 
-    /// flag marking right-mouse-btn-wheel scroll switche support <br>
-    /// note that although we have that native in swi now, since we want to overload alt-wheel for brightness etc, we still want to track it
-    pub in_right_btn_scroll_state: Flag,
-
     /// win_snap_dat snapshot holds data to support moving/dragging/resizing windows and window-groups
     pub win_snap_dat : RwLock <WinSnapDat>,
 
@@ -248,8 +244,6 @@ impl KrustyState {
                 mouse       : Mouse::instance(),
                 win_groups  : WinGroups::instance(),
 
-                in_right_btn_scroll_state  : Flag::default(),
-
                 win_snap_dat : RwLock::new (WinSnapDat::default()),
                 no_snap      : HwndAtomic::default(),
 
@@ -323,6 +317,10 @@ impl KrustyState {
         self.clear_latching_fsc (self.latching_first_stroke.get())
     }
 
+    pub fn check_cur_sticky_fsc <ICH> (&'static self, fsc:ICH) -> bool where ICH : Into<ComboHash> {
+        self.sticky_first_stroke.check_match (fsc.into())
+    }
+
 
     /// this action is typically auto registered for combos that trigger sticky fscs
     pub fn activate_sticky_fsc <ICH> (&'static self, fsc:ICH) where ICH : Into<ComboHash> {
@@ -389,8 +387,6 @@ impl KrustyState {
         self.mod_keys.unstick_all();
         self.mouse.clear_flags();
 
-        self.in_right_btn_scroll_state.clear();
-
         self.sticky_first_stroke.clear();
         self.latching_first_stroke.clear();
         Cursors::instance().apply_norm();
@@ -453,10 +449,11 @@ impl KrustyState {
 
         let lgnd = "(dn,actv,mngd,cnsmd,dbl,os,pend)";
         format! (
-            "{lgnd} caps[d{}db{}os{}] | {} | modes: {} | mouse: {} | sfsc:{:?} lfsc:{:?} | rbtn-scroll:{} | fgnd:{} | {}",
+            //"{lgnd} caps[d{}db{}os{}] | {} | modes: {} | mouse: {} | sfsc:{:?} lfsc:{:?} | rbtn-scroll:{} | fgnd:{} | {}",
+            "{lgnd} caps[d{}db{}os{}] | {} | modes: {} | mouse: {} | sfsc:{:?} lfsc:{:?} | fgnd:{} | {}",
             f(&self.mod_keys.caps.down), f(&self.mod_keys.caps.dbl_tap), k(Key::CapsLock),
             mks, mss, mbs, self.sticky_first_stroke.get(), self.latching_first_stroke.get(),
-            self.in_right_btn_scroll_state.is_set(), fgnd, afq_snap,
+            fgnd, afq_snap,
         )
     }
 
@@ -555,11 +552,17 @@ pub mod key_utils {
     { Arc::new(f) }
 
     /// wraps a given unitary function closure with ONE input arg into an Arc Fn
-    //pub fn action_p1<T> (f:fn(T), t:T) -> AF where T: Copy + Send + Sync + 'static { Arc::new (move || f(t)) }
-    pub fn action_p1<F,T> (f:F, t:T) -> AF
+    pub fn action_p1 <F,T> (f:F, t:T) -> AF
         where F: Fn(T) +  Send + Sync + 'static,
               T: Copy + Send + Sync + 'static
     { Arc::new ( move || f(t) ) }
+
+    // and for two params
+    pub fn action_p2 <F,T,TT> (f:F, t:T, tt:TT) -> AF
+        where F: Fn(T,TT) +  Send + Sync + 'static,
+              T: Copy + Send + Sync + 'static,
+              TT: Copy + Send + Sync + 'static
+    { Arc::new ( move || f (t, tt) ) }
 
 
     pub fn no_action      (       ) -> AF { Arc::new ( || {} ) }

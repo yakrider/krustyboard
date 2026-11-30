@@ -578,7 +578,7 @@ pub fn win_get_switcher_hwnd__z_first () -> Option<Hwnd> {
     win_get_switcher_filt_hwnds().first().copied()
 }
 pub fn win_get_switcher_hwnd__z_second () -> Option<Hwnd> {
-    win_get_switcher_filt_hwnds().get(1).copied()
+    win_get_switcher_filt_hwnds() .iter().filter (|&h| !win_check_minimized(*h)) .skip(1) .next() .copied()
 }
 pub fn win_get_switcher_hwnd__top_two () -> Vec<Hwnd> {
     let mut hwnds = win_get_switcher_filt_hwnds();

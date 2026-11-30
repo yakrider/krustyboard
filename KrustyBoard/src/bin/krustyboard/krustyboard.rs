@@ -61,7 +61,7 @@ General Principles On Combo Mapping Allocation
 
 /// These are static pre-defined combo-hashes that we'll as shared truth of first-stroke-combo combo-hashes. <br><br>
 /// Note that FSC ComboHashes are simply unique ids, and dont really neeed to be actually hashed from Combos. <br>
-/// As such, we dont HAVE to use these (as otherwise registering a FSC trigger will generate a ComboHash for it). <br>
+/// As such, we dont HAVE to use these (as otherwise could use Combo fns provided to generate a ComboHash for it). <br>
 /// However, if we'd like to refer to a FSC in different places, its better just added here (and co-registered with this combo-hash).<br>
 /// (plus, that makes printed out combo-hashes in debug-out etc traceable to actual FSC definitions) <br>
 /// This enum therefore contains MOST latching FSCs, and many sticky ones as well.
@@ -73,28 +73,22 @@ enum FSC {
     /// Note that since this is on caps, any combos (for some latching-mode trigger etc) specifying this fsc should also specify caps)
     LatchInit = 0x77700001,
 
-    /// Fsc for rbtn-wheel-tabs-switching mode .. <br><br>
-    /// Note that we're using this in a very un-orthodox manner, in that we dont intend to actually define combos w this.
-    /// Instead, we'll use this in setting appropriate combo-conditionss. <br>
-    /// Similarly, we dont expect this to have registered activation/clearing triggers or actions.
-    /// Instead, we'll also activate/clear this fsc ourselves at appropriate points in the rbtn ctrl-tab/alt-tab choreography! <br><br>
-    /// This allows for sharing mode-specific combos between fsc and non-fsc states, gated by combo-conds checking for this fsc.
-    CapsRbtnWheel_Tabs,
-
     /// Quickbar fsc requires a quickbar-pre fsc
     QuickBarPre,
     QuickBar,
 
     // various switche invocations (plus there's non-fsc alt-tab etc)
     SwitcheAltTab,
+    SwitcheRbtnWheel,
     SwitcheCaps,
     SwitcheBlind,
     SwitcheDirect,
 
     // ctrl-tab setups
+    TabsDirect,
     CapsTabs,
     CapsTabsPopup,
-    TabsDirect,
+    CapsRbtnWheel_Tabs,
 
     // other more regular fscs
 
@@ -417,12 +411,12 @@ fn setup_latching_first_stroke_clear (k:KR) {
     /// clear active latching fscs
     let af = Arc::new ( || k.ks.clear_cur_latching_fsc() );
 
-    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps_dbl),                          ag().af (af.clone())  );  // caps-caps-o
-    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps_dbl),                          ag().af (af.clone())  );  // caps-caps-q
-    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps).s(msQ),                       ag().af (af.clone())  );  // caps-q-o
-    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps).s(msQ_dbl),                   ag().af (af.clone())  );  // caps-q-q
-    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps) .fsc(FSC::LatchInit),    ag().af (af.clone())  );  // caps-qw-o
-    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps) .fsc(FSC::LatchInit),    ag().af (af.clone())  );  // caps-qw-q
+    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps_dbl),                    ag().af (af.clone())  );  // caps-caps-o
+    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps_dbl),                    ag().af (af.clone())  );  // caps-caps-q
+    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps).s(msQ),                 ag().af (af.clone())  );  // caps-q-o
+    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps).s(msQ_dbl),             ag().af (af.clone())  );  // caps-q-q
+    k.cm .add_combo ( cg().k(O).no_rpt() .m(caps) .fsc(FSC::LatchInit),   ag().af (af.clone())  );  // caps-qw-o
+    k.cm .add_combo ( cg().k(Q).no_rpt() .m(caps) .fsc(FSC::LatchInit),   ag().af (af.clone())  );  // caps-qw-q
 }
 
 
@@ -821,22 +815,13 @@ fn setup_mouse_right_btn (k:KR) {
 
 
     // rbtn-rel handling .. w support for swi .. (whether letting sw do native, or us driving it from here)
-    fn gen_af_rbtn_release (ks:KSR) -> AF { Arc::new ( move || {
-        if ks.in_right_btn_scroll_state.is_set() {
-            ks.in_right_btn_scroll_state.clear();
-            ks.mod_keys.lalt.ensure_inactive();
-            // ^^ for the new kr-driven rbtn-scroll, we want to make sure btn-rel sends alt-rel to activate the switching
-            ks.mod_keys.lctrl.ensure_inactive();
-            // ^^ we'll also do the same for caps-rbtn-scroll for ctrl-tab
-            ks.mouse.rbtn.pending.clear();
-            // ^^ shoudlnt really be the case, but for safety before the rbtn-sync call below
-        }
-        ks.mouse.rbtn.ensure_synced();
+    let rbtn_rel_af = Arc::new ( move || {
+        k.ks.mouse.rbtn.ensure_synced();
         // ^^ will ensure flags are properly set, releases will go out if needed etc
-    } ) }
+    } );
     // we'll setup global wildcard combo (so rbtn never gets stuck)
     // (NOTE however, that if fscs define a rbtn-rel combo, wildcards wont help, so they must do their own cleanups!!)
-    k.cm .add_combo ( cg().mbtn(RightButton).rel().wcma().wcsa(),  ag().af (gen_af_rbtn_release (k.ks)) );
+    k.cm .add_combo ( cg().mbtn(RightButton).rel().wcma().wcsa(),  ag().af (rbtn_rel_af) );
 
 
 
@@ -895,10 +880,6 @@ fn setup_middle_and_xbtn_combos (k:KR) {
             fn handle_mbtn_eqv_rel (k:KR, mbs: &MouseBtnState) {
                 if k.wel.fg_eval (check_switche_fgnd) {
                     // if we're actively doing alt-tab, we shouldnt butt-in
-                } else if k.ks.in_right_btn_scroll_state.is_set() {
-                    k.ks.in_right_btn_scroll_state.clear();
-                    k.ks.mouse.vwheel.spin_invalidated.set();
-                    k.ks.mod_keys.lctrl.ensure_inactive();
                 } else if mbs.pending.is_set() {
                     mbs.btn.press_release();
                 } else if mbs.active.is_set() {
@@ -1037,25 +1018,16 @@ fn setup_vert_wheel (k:KR) {
         - caps-11-A-e-wh -->  ctrl-alt-shift l/r
      */
 
-    fn gen_af_base_wheel (dir_is_down:bool, ks:KSR) -> AF {
-        // we want to mark when we enter switche right-btn-scroll .. but otherwise, we just send regular wheel scrolls
+    fn gen_af_base_wheel (dir_is_down:bool, _ks:KSR) -> AF {
+        // we'll just send regular wheel scrolls .. could've let default fallback, but worth making explicit given many overrides
         let af_wheel_scroll   = if dir_is_down {
             ag().whl().bkwd().mkg_nw().gen_af()
         } else {
             ag().whl().frwd().mkg_nw().gen_af()
         };
-        Arc::new ( move || {
-            if ks.mouse.rbtn.down.is_set() { ks.in_right_btn_scroll_state.set() }
-            af_wheel_scroll()
-            // ^^ we'll send out the scroll even during rbtn-scrll, despite switche hooks directly listening to it ..
-            // .. because in cases when our hooks are ahead of switche hooks, it wouldn't otherwise get there
-        } )
+        Arc::new ( move || af_wheel_scroll() )
     }
     setup_frwd_bkwd_whl ( k,  |wg| wg,   true, false,   |ag,p| ag.af (gen_af_base_wheel (p, k.ks) ) );
-    // ^^ this is useful for supporting switche-native rbtn-scroll ..
-    // .. however, for krusty-driven rbtn-scrl (like now), the default fallback would have been fine too ..
-    // .. but, we'll keep it as its useful if we ever want to revert (e.g for sw testing etc)
-    // .. (and its harmless coz for krusty-driven setup, w rbtn-dn the separate conditional combo will trigger w precedence)
 
 
     fn gen_af_caps_wheel (dir_is_down:bool, k:KR) -> AF {
@@ -1642,9 +1614,7 @@ fn setup_switche_alt_tab (k:KR) {
 
 
     // we'll separately setup wheel behavior when switche is in fgnd (other conditionals for rbtn-wheel, caps-rbtn-wheel etc are elsewhere)
-    let cc : ComboCond = Arc::new ( |ks, _ev, fg| {
-        check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs)
-    } );
+    let cc : ComboCond = Arc::new ( |ks, _ev, fg| check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() );
 
     // regular or alt- wheel can send shift-up/down for non-block-lim nav .. this makes wheel work outside switche window
     setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()),            ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
@@ -1683,11 +1653,12 @@ fn setup_switche_alt_tab (k:KR) {
     let fsc = FSC::SwitcheAltTab;
     k.cm .add_combo ( cg().k(Tab).m(lalt),  ag().fsc(fsc).sticky().activate() );
     // ^^ note that the fsc will auto deactivate upon alt release
+    // ^^ NOTE further, than this will usually work, but if switche hook is before us, it might just eat Alt-Tab .. oh well
 
     // upon activation, we'll also send out alt-Tab as expected
     k.cm .add_combo ( cg().fsc(fsc).sticky().activated(),   ag().k(Tab).m(alt) );
 
-    // plus, since we defined the alt-tab behavior above, we must define it for every subsequent tap during the fsc too
+    // plus, since we defined the alt-tab trigger above, fallback wont fire, so we'll define it for the fsc duration too
     k.cm .add_combo ( cg().k(Tab).m(lalt).fsc(fsc),   ag().k(Tab).m(alt) );
 
     // and specifically, we'll ensure we send out the shift-up/dn as from above .. the rest should already work from above
@@ -1697,7 +1668,7 @@ fn setup_switche_alt_tab (k:KR) {
 
 
 
-fn setup_switch_windows_w_caps_sfsc (k:KR) {
+fn setup_switche_caps_sfsc (k:KR) {
 
     // sfsc : caps-s .. we'll use as alt-tab alternative via switche
     // caps-s -> invoke .. then with caps held :
@@ -1773,91 +1744,61 @@ fn setup_switch_windows_w_caps_sfsc (k:KR) {
 
 
 
-fn setup_switch_windows_rbtn_scroll (k:KR) {
+fn setup_switche_rbtn_wheel_sfsc (k:KR) {
     // This is for the alternative krusty driven rbtn switching mechanism where we've set rbtn to release-activation-only
     // (as opposed to letting rbtn remain natural and letting switche handle rbtn-wheel-invocation natively)
     // Avoiding the initial rbtn-press like this completely eliminates the annoyance of context menu popping up (when in desktop or explorer)
-    // .. and the cost of this is basically disabling rbtn-drag etc .. which we almost never use in any app etc anyway
+    // .. and the cost of this is basically disabling rbtn-drag etc .. which we almost never used in any app etc anyway
 
     // note that it is impld w up/dn keys below after invocation instead of just Tabs or wheel fallbacks because ..
     // .. when sw isnt doing mouse hook, it can only listen mouse events in its window .. (and we'd like rbtn scrolls to work anywhere)
     // further, any injected alt-shift-tab wont work because for alt-tab switche uses kbd-hook and queries phys shift-state directly !!
-    // .. (hence why we're doing the invocation first and then going to list top when the invocation itself is wheel-forward)
+    // .. (hence we'd rather invoke via sw-cmds, then start doing regular up/down for block lim/non-lim nav actions etc)
 
-    // re the complex combo-condition gating this below .. refer to comments in the rbtn ctrl-tab sections
+    let fsc = FSC::SwitcheRbtnWheel;
 
-    // NOTE : reminder that we've since impld pipe based comm between kr-sw, and so all this could be much more straight-froward
-    // .. however, it's been working quite robustly so far just simulating alt-tab in complex manner below, so not bothering with it yet
-    // .. (but this reminder is here so if something breaks or needs update etc, prob would be much easier to switch to pipe-comm instead)
-
-    let cc = ks_cond (|ks| {
-        // rbtn-wheel is for window-switching, but we want to leave x2-rbtn-wheel for tab switching!
-        // (note that caps during rbtn-scroll is handled separately below)
-        ks.mouse.rbtn.down.is_set() &&
-            ( k.wel.fg_eval(check_switche_fgnd) ||
-                ( !ks.mouse.x2btn.down.is_set() &&
-                    !ks.sticky_first_stroke.check_match (FSC::CapsRbtnWheel_Tabs) &&
-                    !ks.sticky_first_stroke.check_match (FSC::QuickBar)
-            ) )
+    // lets first setup activation
+    let init_cc = || ks_cond (|ks| {
+        ks.mouse.rbtn.down.is_set() && !ks.check_cur_sticky_fsc (FSC::QuickBar) && !ks.check_cur_sticky_fsc (FSC::CapsRbtnWheel_Tabs)
     } );
-    fn gen_rbtn_wheel_af (dir_is_bkwd:bool, k:KR) -> AF {
-        let whl_key = if dir_is_bkwd { ExtDown } else { ExtUp };
-        Arc::new ( move || {
-            k.ks.mouse.rbtn.pending.clear();
-            if k.ks.in_right_btn_scroll_state.is_set() && k.wel.fg_eval(check_switche_fgnd) {
-                // this is special case where we're already actively in rbtn-scroll w switche fgnd
-                // .. so we want to just nav up/dn .. (but regular up/dn do block-lim, so need shift to do no-block-lim nav)
-                LShift.press(); whl_key.press_release(); LShift.release();
-                return
-            }
-            // everything else is first rbtn-scroll, we have to send alt-tab (which will also set it armed), but shift wont work!
-            k.ks.in_right_btn_scroll_state.set();
-            k.ks.mod_keys.lalt.ensure_active();
-            // and here, we dont want any caps-rel during alt-tab to send out alt-rel ..
-            // so we'll clear the managed-active flag that the ensure_active above sets
-            k.ks.mod_keys.lalt.mngd_active.clear();
-            // now whether sw was fgnd or not, we want to arm it, so we'll have to send an alt-tab (and shift-tab wont work)
-            Tab.press_release();
-            // now if dir was down, Tab is enough, we're done
-            if dir_is_bkwd {
-                return
-            }
-            // else we'll have to workaround..and we'll need some delay for the alt-tab above to be processed and get switche in fgnd
-            thread::spawn ( move || {
-                thread::sleep (Duration::from_millis(100));
-                // ^^ for robustness, looks like we need a delay at least around 100ms
-                // and then we simply move two-steps back, as at first invocation, we'd want to be one-back from current (i.e at bottom)
-                // .. (and if because this is delayed, another fast wheel-up managed to get through before fgnd .. meh its still harmless)
-                if k.wel.fg_eval(check_switche_fgnd) {
-                    // we'll guard for sw fgnd so we dont send spurious keys to random window if sw is not yet fgnd
-                    LShift.press();  ExtUp.press_release(); ExtUp.press_release(); LShift.release();
-                }
-            } );
-        } )
-    }
-    setup_frwd_bkwd_whl ( k, |wg| wg .c(cc.clone()),   true, false,   |ag,p| ag.af (gen_rbtn_wheel_af(p,k)) );
+    let gen_rbtn_wheel_init_af =  |dir_bkwd:bool| -> AF {
+        let pipe_af = if dir_bkwd { SwitchePipeCmd::ScrollDown.send_af() } else { SwitchePipeCmd::ScrollUp.send_af() };
+        Arc::new (move || { k.ks.activate_sticky_fsc (fsc); pipe_af(); })
+    };
+    setup_frwd_bkwd_whl ( k, |wg| wg .c(init_cc()),   true, false,   |ag,p| ag.af (gen_rbtn_wheel_init_af(p)) );
+
+    // this one is rarely useful, but we'll make a specific switche-fgnd cond to re-enter fsc w caps-rbtn-wheel too
+    let init_cc = || ks_cond (|ks| ks.mouse.rbtn.down.is_set() && k.wel.fg_eval(check_switche_fgnd) );
+    setup_frwd_bkwd_whl ( k, |wg| wg .c(init_cc()) .m(caps),   true, false,   |ag,p| ag.af (gen_rbtn_wheel_init_af(p)) );
 
 
-    // for caps-rbtn-scrolls .. only if rbtn-alt-tab already active .. (coz from afresh, we use that for ctrl-tab)
-    let cc = combo_cond (|ks,_ev,fg| ks.mouse.rbtn.down.is_set() && check_switche_fgnd(fg));
+    // regular or alt wheel can send shift-up/down for non-block-lim nav .. this makes wheel work outside switche window
+    setup_frwd_bkwd_whl ( k, |wg| wg.fsc(fsc),           ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
+    setup_frwd_bkwd_whl ( k, |wg| wg.fsc(fsc) .m(alt),   ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
 
-    // and for these we simply want regular switche nav (block-limited)
-    setup_frwd_bkwd_whl ( k, |wg| wg .m(caps) .c(cc.clone()),   ExtDown, ExtUp,   |ag,p| ag.k(p).mkg_nw() );
+    // caps/ctrl wheel should do block-lim nav (which is default and doesnt need shift)
+    setup_frwd_bkwd_whl ( k, |wg| wg .fsc(fsc) .m(ctrl),           ExtDown, ExtUp,   |ag,p| ag.k(p).mkg_nw() );
+    setup_frwd_bkwd_whl ( k, |wg| wg .fsc(fsc) .m(caps),           ExtDown, ExtUp,   |ag,p| ag.k(p).mkg_nw() );
+    setup_frwd_bkwd_whl ( k, |wg| wg .fsc(fsc) .m(caps).m(lalt),   ExtDown, ExtUp,   |ag,p| ag.k(p).mkg_nw() );
 
-    // but for alt-rbtn-scroll, we want to do what alt-tab does, so non-block-lim nav
-    setup_frwd_bkwd_whl ( k, |wg| wg .m(lalt) .c(cc.clone()),   ExtDown, ExtUp,   |ag,p| ag.k(p).m(shift).mkg_nw() );
 
+    // first, for release safety (e.g. if anyone else overwrites our fsc etc), we'll put the minimal cleanup on fsc deactivation itself
+    let rbtn_wheel_cleanup_af = Arc::new ( move || {
+        k.ks.mouse.rbtn.pending.clear(); k.ks.mouse.rbtn.ensure_synced();
+    } );
+    k.cm .add_combo ( cg().fsc(fsc).sticky().cleared(),   ag().af (rbtn_wheel_cleanup_af) );
 
-    // now on rbtn release, we'll want to send out the alt-release if need be
-    // .. and thats just added to the general rbtn release section instead of here
-    // (where we also postpone regular rbtn-press from going out till it's released)
+    // now on rbtn release, we'll clear the fsc, and send out the activation cmd directly to switche
+    let sw_act_af = SwitchePipeCmd::ScrollEnd.send_af();
+    let rbtn_rel_af = Arc::new ( move || { k.ks.clear_cur_sticky_fsc(); sw_act_af(); } );
+    k.cm .add_combo ( cg().mbtn(RightButton).rel() .wcma().wcsa() .fsc(fsc),    ag().af (rbtn_rel_af) );
 
 }
 
 
 
 
-fn setup_switch_windows_blind_sfsc (k:KR) {
+fn setup_switche_blind_sfsc (k:KR) {
     use SwitchePipeCmd::*;
 
     // sfsc : caps-d-w ..  we'll **_ navigate across windows _** (via switche snapshots w/o switche popup)
@@ -1908,7 +1849,7 @@ fn setup_switch_windows_blind_sfsc (k:KR) {
 
 
 
-fn setup_switch_windows_direct_sfsc (k:KR) {
+fn setup_switche_direct_sfsc (k:KR) {
     // (Note that there also a bunch of these in mouse/wheel sections)
     use SwitchePipeCmd::*;
 
@@ -1922,6 +1863,7 @@ fn setup_switch_windows_direct_sfsc (k:KR) {
     let switche_direct__calc      =  SwitchePipeCmd::sw_exe_af (&CALC_EXES);
     let switche_direct__notepadpp =  SwitchePipeCmd::sw_exe_af (&["notepad++.exe".into()]);
     let switche_direct__explorer  =  SwitchePipeCmd::sw_exe_af (&["explorer.exe".into()]);
+    let switche_direct__terminal  =  SwitchePipeCmd::sw_exe_af (&["WindowsTerminal.exe".into()]);
 
     //let switche_direct__claude        = SwitchePipeCmd::sw_exe_title_af ("chrome.exe", "Claude", true);
     let switche_direct__tabs_outliner   = SwitchePipeCmd::sw_exe_title_af ("chrome.exe", "Tabs Outliner", false);
@@ -1958,11 +1900,11 @@ fn setup_switch_windows_direct_sfsc (k:KR) {
     setup_direct_switch ( C,      & switche_direct__calc            );   // C -> Calculator
     setup_direct_switch ( N,      & switche_direct__notepadpp       );   // N -> Notepad++
     setup_direct_switch ( E,      & switche_direct__explorer        );   // E -> Explorer
-    setup_direct_switch ( T,      & switche_direct__tabs_outliner   );   // O -> TabsOutliner (chrome)
+    setup_direct_switch ( T,      & switche_direct__terminal        );   // T -> Terminal
+    setup_direct_switch ( O,      & switche_direct__tabs_outliner   );   // O -> TabsOutliner (chrome)
     setup_direct_switch ( K,      & switche_direct__kbd_evs_printer );   // K -> kbd-events-printer (chrome)
 
-    // we'll enable caps-o / caps-q to send windows to back while doing that too
-    k.cm .add_combo ( cg().k(O).m(caps).fsc(fsc),    ag().af (action(win_fgnd_min_and_back)) );
+    // we'll enable caps-q to send windows to back while doing that too
     k.cm .add_combo ( cg().k(Q).m(caps).fsc(fsc),    ag().af (action(win_fgnd_min_and_back)) );
 
 }
@@ -2147,37 +2089,36 @@ fn setup_caps_rbtn_wheel_tabs_sfsc (k:KR) {
         // we need rbtn down but dont want to overlay ctrl-tab if we're already doing alt-tab
         ks.mouse.rbtn.down.is_set()
             && !wel.fg_eval(check_switche_fgnd)
-            && ( ks.mod_keys.caps.down.is_set()
-                || ks.sticky_first_stroke.check_match (fsc))
+            && ( ks.mod_keys.caps.down.is_set() || ks.check_cur_sticky_fsc (fsc) )
     } );
 
-    fn gen_rbtn_wheel_af (dir_is_bkwd:bool, k:KR) -> AF {
+    let gen_rbtn_wheel_af = |dir_bkwd:bool| {
         Arc::new ( move || {
             k.ks.mouse.rbtn.pending.clear(); k.ks.mouse.mbtn.pending.clear();
-            k.ks.activate_sticky_fsc (FSC::CapsRbtnWheel_Tabs);   // <- this will clear upon rbtn or caps release
-            k.ks.in_right_btn_scroll_state.set();                      // <- this piggybacks rbtn-scroll mechanism ..
-            k.ks.mod_keys.lctrl.ensure_active();                       // .. which ensures ctrl-rel on caps-up etc
-            if !dir_is_bkwd {
+            k.ks.activate_sticky_fsc (FSC::CapsRbtnWheel_Tabs);
+            k.ks.mod_keys.lctrl.ensure_active();
+            // ^^ fsc/ctrl-active will get cleared when we exit the fsc, either via rbtn release below, or via caps release naturally
+            if !dir_bkwd {
                 Shift.press(); Tab.press_release(); Shift.release();
             } else { Tab.press_release() }
         } )
-    }
-    k.cm .add_combo ( cg().whl().frwd()          .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (false, k)) );
-    k.cm .add_combo ( cg().whl().bkwd()          .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (true,  k)) );
-    k.cm .add_combo ( cg().whl().frwd() .m(caps) .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (false, k)) );
-    k.cm .add_combo ( cg().whl().bkwd() .m(caps) .c(cc.clone()),  ag().af (gen_rbtn_wheel_af (true,  k)) );
+    };
+    setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()),            true,  false,   |ag,p| ag.af (gen_rbtn_wheel_af(p)) );
+    setup_frwd_bkwd_whl ( k, |wg| wg.c(cc.clone()) .m(caps),   true,  false,   |ag,p| ag.af (gen_rbtn_wheel_af(p)) );
+    // ^^ we could have set these up for fsc, but this way, the same af covers both triggering the fsc and while fsc is active
+
 
     // we'll also want to set up an exit from fsc and tab activation upon exit
     // .. and since we're intercepting rbtn-rel, we'll want to do more safety cleanup that rbtn-rel would do
     let exit_af = Arc::new ( move || {
-        k.ks.clear_cur_sticky_fsc();
         k.ks.mod_keys.lctrl.ensure_inactive();  // <- so the ctrl-tab activates upon rbtn-rel
         // the rest below are mostly just for safety .. clearing out what rbtn rel usually might have
-        k.ks.in_right_btn_scroll_state.clear();
         k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mouse.rbtn.ensure_synced();
     } );
-    k.cm .add_combo ( cg().mbtn(RightButton).rel().wcma().wcsa() .fsc(fsc),  ag().af (exit_af) );
-
+    k.cm .add_combo ( cg().mbtn(RightButton).rel().wcma().wcsa() .fsc(fsc),  ag().fsc(fsc).sticky().clear() );
+    // ^^ make rbtn-rel exit the fsc
+    k.cm .add_combo ( cg().fsc(fsc).sticky().cleared(),   ag().af (exit_af) );
+    // ^^ and run exit-af whether its from rbtn-rel above, or from natural caps-rel fsc exit
 
 }
 
@@ -2197,13 +2138,13 @@ fn setup_window_action_sfsc (k:KR) {
 
     // - j/k/i/comma .. caps-only -> move .. w/ F -> snap .. w/ R -> resize ..
     let setup_win_move_key = |key:Key, dx:i32, dy:i32, side_t:RectEdgeSide| {
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msF),   ag().af (Arc::new (move || snap_closest_edge_side (k.ks, side_t) )) );
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc),          ag().af (Arc::new (move || win_fgnd_move_rel (dx * 40, dy * 40) )) );
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msR),   ag().af (Arc::new (move || win_fgnd_stretch (dx * 20, dy * 20) )) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msF),   ag().af (action_p2 (snap_closest_edge_side, k.ks, side_t) ) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc),          ag().af (action_p2 (win_fgnd_move_rel, dx * 40, dy * 40) ) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msR),   ag().af (action_p2 (win_fgnd_stretch,  dx * 20, dy * 20) ) );
         // and fine steps
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1).s(msF),   ag().af (Arc::new (move || snap_closest_edge_side (k.ks, side_t) )) );
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1),          ag().af (Arc::new (move || win_fgnd_move_rel (dx * 4, dy * 4) )) );
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1).s(msR),   ag().af (Arc::new (move || win_fgnd_stretch (dx * 2, dy * 2) )) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1).s(msF),   ag().af (action_p2 (snap_closest_edge_side, k.ks, side_t) ) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1),          ag().af (action_p2 (win_fgnd_move_rel, dx * 4, dy * 4) ) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1).s(msR),   ag().af (action_p2 (win_fgnd_stretch, dx * 2, dy * 2) ) );
     };
     setup_win_move_key ( J,     -1,  0,  Left  );
     setup_win_move_key ( K,      1,  0,  Right );
@@ -2212,17 +2153,17 @@ fn setup_window_action_sfsc (k:KR) {
 
     // - wheel fwd/bkwd .. caps-only OR w/ D -> left/right .. w/ E -> up/dn .. w F/FD/FE -> snap .. r/rd/re -> resize
 
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msF),         Right, Left,  |ag,p| ag.af (Arc::new (move || snap_closest_edge_side (k.ks,p) )) );
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msF).s(msD),  Right, Left,  |ag,p| ag.af (Arc::new (move || snap_closest_edge_side (k.ks,p) )) );
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msF).s(msE),  Bottom, Top,  |ag,p| ag.af (Arc::new (move || snap_closest_edge_side (k.ks,p) )) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msF),         Right, Left,  |ag,p| ag.af (action_p2 (snap_closest_edge_side, k.ks,p) ) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msF).s(msD),  Right, Left,  |ag,p| ag.af (action_p2 (snap_closest_edge_side, k.ks,p) ) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msF).s(msE),  Bottom, Top,  |ag,p| ag.af (action_p2 (snap_closest_edge_side, k.ks,p) ) );
 
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc),         1, -1,  |ag,p| ag.af (Arc::new (move || win_fgnd_move_rel (p * 20, 0) )) );
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msD),  1, -1,  |ag,p| ag.af (Arc::new (move || win_fgnd_move_rel (p * 20, 0) )) );
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msE),  1, -1,  |ag,p| ag.af (Arc::new (move || win_fgnd_move_rel (0, p * 20) )) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc),         1, -1,  |ag,p| ag.af (action_p2 (win_fgnd_move_rel, p * 20, 0) ) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msD),  1, -1,  |ag,p| ag.af (action_p2 (win_fgnd_move_rel, p * 20, 0) ) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msE),  1, -1,  |ag,p| ag.af (action_p2 (win_fgnd_move_rel, 0, p * 20) ) );
 
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msR),         1, -1,  |ag,p| ag.af (Arc::new (move || win_fgnd_stretch (p * 10, 0) )) );
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msR).s(msD),  1, -1,  |ag,p| ag.af (Arc::new (move || win_fgnd_stretch (p * 10, 0) )) );
-    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msR).s(msE),  1, -1,  |ag,p| ag.af (Arc::new (move || win_fgnd_stretch (0, p * 10) )) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msR),         1, -1,  |ag,p| ag.af (action_p2 (win_fgnd_stretch, p * 10, 0) ) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msR).s(msD),  1, -1,  |ag,p| ag.af (action_p2 (win_fgnd_stretch, p * 10, 0) ) );
+    setup_frwd_bkwd_whl (k, |wg| wg.m(caps).fsc(fsc).s(msR).s(msE),  1, -1,  |ag,p| ag.af (action_p2 (win_fgnd_stretch, 0, p * 10) ) );
 
 
     // toggles: u -> vertmax .. m -> max .. n -> min .. t -> always-on-top .. b -> border/titlebar
@@ -2235,6 +2176,12 @@ fn setup_window_action_sfsc (k:KR) {
     // regardless, since max/vertmax toggles are pretty frequent, we'll for now retain their direct combos too
     k.cm .add_combo ( cg().k(U).m(caps).m(lwin),  ag().af (action (win_fgnd_toggle_vertmax)) );
     k.cm .add_combo ( cg().k(M).m(caps).m(lwin),  ag().af (action (win_fgnd_toggle_max)) );
+
+    // we'll also add some for l/r edge snaps
+    k.cm .add_combo ( cg().k(J).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Left ) ) );
+    k.cm .add_combo ( cg().k(K).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Right) ) );
+
+
 
     // also note that there are additional non-fsc win-combos like win-esc or win-win-esc defined along with window-grps setups
 
@@ -2693,13 +2640,28 @@ fn setup_IDE_combos (k:KR) {
 
 fn setup_terminal_combos (k:KR) {
 
+    // now, specifically for terminals we'll instead send ctrl-k, ctrl-u for kill-line and bkwd-kill-line
+    // (this is coz, most TUIs like codex/claude/agy/copilot etc use that style, and our shift-sel-del doesnt work there)
+    //
+    // (and to make sure this works for at least powershell too, should put following lines in user local $profile)
+    //Set-PSReadLineKeyHandler -Chord 'Ctrl+k' -Function KillLine
+    //Set-PSReadLineKeyHandler -Chord 'Ctrl+u' -Function BackwardKillLine
+    //
+    k.cm .add_combo ( cg().k(H).m(caps).s(msD) .c(terminal_fgnd()),   ag().k(U).m(ctrl) );
+    k.cm .add_combo ( cg().k(L).m(caps).s(msD) .c(terminal_fgnd()),   ag().k(K).m(ctrl) );
+    //
+    // and also for the 'faster'/word version which also seems to get used by muscle memory
+    k.cm .add_combo ( cg().k(H).m(caps).s(msD).s(msF) .c(terminal_fgnd()),   ag().k(U).m(ctrl) );
+    k.cm .add_combo ( cg().k(L).m(caps).s(msD).s(msF) .c(terminal_fgnd()),   ag().k(K).m(ctrl) );
+
+
     // we'll overload caps-r-r-[I,Comma] to do terminal history prefix search
     // (these are also used for IDE goto-ref etc, so we'll have to add combo-cond for that)
 
     k.cm .add_combo ( cg().k(I    ).m(caps).s(msR_dbl) .c(terminal_fgnd()),  ag().k(F8) );
     k.cm .add_combo ( cg().k(Comma).m(caps).s(msR_dbl) .c(terminal_fgnd()),  ag().k(F8).m(shift) );
 
-    // and for caps-r-re-[I,Comma] we'll do terminal general search
+    // and for caps-rr-e-[I,Comma] we'll do terminal general search
     k.cm .add_combo ( cg().k(I    ).m(caps).s(msR_dbl).s(msE),  ag().k(R).m(ctrl) );
     k.cm .add_combo ( cg().k(Comma).m(caps).s(msR_dbl).s(msE),  ag().k(S).m(ctrl) );
 
@@ -2860,25 +2822,17 @@ fn setup_quick_bar (k:KR) {
 
     let (fsc_pre, fsc) = (FSC::QuickBarPre, FSC::QuickBar);
 
-    // first we'll set up the first-step (lbtn-down)
-    let pre_cond = ks_cond (|ks| {
-        ks.mouse.lbtn.down.is_set() &&
-            // hmm !check_switche_fgnd(wel) &&
-            !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs)
-    } );
-    let pre_cond = || pre_cond.clone();
+    // first we'll set up the first-step (lbtn-dn -> rbtn-dn)
+    let pre_cond = || ks_cond (|ks| ks.mouse.lbtn.down.is_set());
     k.cm .add_combo ( cg().mbtn(RightButton) .c(pre_cond()),    ag().fsc(fsc_pre).sticky().activate() );
 
 
-    // next, we can setup the second step (lbtn-dn -> rbtn-dn)
-    let cond = ks_cond (|ks| {
-        ks.mouse.rbtn.down.is_set() && !ks.sticky_first_stroke.check_match(FSC::CapsRbtnWheel_Tabs)
-    } );
-    let cond = || cond.clone();
+    // next, we can setup the second step (lbtn-dn -> rbtn-dn -> lbtn-up)
+    let cond = || ks_cond (|ks| ks.mouse.rbtn.down.is_set() );
     k.cm .add_combo ( cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc_pre),    ag().fsc(fsc).sticky().activate() );
 
 
-    // and we'll set the same trigger to also bring up the quick-bar
+    // and upon activation, we'll bring up the quick-bar
     let trigger_af = Arc::new ( move || {
         // since this rel will override the normal lbtn-rel, we'll do any mouse cleanup right here
         if k.ks.mouse.lbtn.active.is_set() {
@@ -2890,15 +2844,14 @@ fn setup_quick_bar (k:KR) {
         // then just popup the bar itself .. (and open it w/o the persist flag)
         k.qbar.handle_invocation();
     } );
-    //k.cm .add_combo ( cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc),  ag().af (trigger_af) );
-    k.cm .add_combo ( cg().mbtn(LeftButton).rel() .c(cond()) .fsc(fsc_pre),  ag().af (trigger_af) );
+    k.cm .add_combo ( cg().fsc(fsc).sticky().activated(),  ag().af (trigger_af) );
+
 
     // but if we dont get to the second step, let set the fsc to at least clear up upon rbtn release
     let abandon_af = Arc::new ( move || {
         k.ks.clear_cur_sticky_fsc();
         // the rest below are mostly just for safety .. clearing out what rbtn rel usually might have
-        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mod_keys.lctrl.ensure_inactive();
-        k.ks.in_right_btn_scroll_state.clear(); k.ks.mouse.rbtn.ensure_synced();
+        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mod_keys.lctrl.ensure_inactive(); k.ks.mouse.rbtn.ensure_synced();
     } );
     k.cm .add_combo ( cg().mbtn(RightButton).rel() .wcma().wcsa() .fsc(fsc_pre),  ag().af (abandon_af) );
 
@@ -2915,8 +2868,7 @@ fn setup_quick_bar (k:KR) {
         //k.qbar.hide(false);
         // ^^we'll let the fsc cleared event af do the hiding .. (which will respect the persist flag too)
         // the rest below are mostly just for safety .. clearing out what rbtn rel usually might have
-        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mod_keys.lctrl.ensure_inactive();
-        k.ks.in_right_btn_scroll_state.clear(); k.ks.mouse.rbtn.ensure_synced();
+        k.ks.mod_keys.lalt.ensure_inactive(); k.ks.mod_keys.lctrl.ensure_inactive(); k.ks.mouse.rbtn.ensure_synced();
     } );
     k.cm .add_combo ( cg().mbtn(RightButton).rel() .wcma().wcsa() .fsc(fsc),  ag().af (exit_af) );
 
@@ -3066,13 +3018,13 @@ pub fn setup_krusty_board (k:KR) {
 
     setup_switche_alt_tab (k);
 
-    setup_switch_windows_w_caps_sfsc (k);
+    setup_switche_caps_sfsc (k);
 
-    setup_switch_windows_rbtn_scroll (k);
+    setup_switche_rbtn_wheel_sfsc (k);
 
-    setup_switch_windows_blind_sfsc (k);
+    setup_switche_blind_sfsc (k);
 
-    setup_switch_windows_direct_sfsc (k);
+    setup_switche_direct_sfsc (k);
 
 
     // and for switching desktop

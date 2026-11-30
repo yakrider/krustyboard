@@ -58,9 +58,12 @@ qbar_enabled = true
 
 [qbar_grid.ide]
 
+[qbar_grid.terminal]
+
 [qbar_grid.web]
 
 [qbar_grid.TradingView]
+
 
 
 

@@ -297,7 +297,6 @@ pub fn setup_mouse_right_btn_release_handling (k:KR) {
                 k.iproc.afq_send (Box::new ( move || {
                     mbtn.down.clear(); mbtn.dbl_tap.clear();
                     mbtn.active.clear();
-                    k.ks.in_right_btn_scroll_state.set();
                     // ^^ note that we let even down state be cleared above, even though its not phys rbtn-up, as switche might block the phys rbtn-up
                     // (mostly in case swi is before krusty in hook chain .. else we'd hear the phys rbtn-up before swi anyway)
                 } ) );

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
-use super::windows_utils::*;
+use super::win_utils::*;
 
 
 static APP_RUNNER_LOC    : &str = r#"D:\cygwin64\bin\run.exe"#;

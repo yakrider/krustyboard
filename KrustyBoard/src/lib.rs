@@ -29,12 +29,12 @@ pub mod inputs {
     // sub-modules in module directory
     pub mod kbd_codes;
     pub mod bindings;
-    pub mod input_proc;
+    pub mod inp_proc;
 
     // and our (selective or wholesale) sub-module re-exports
     pub use self::kbd_codes::*;
     pub use self::bindings::*;
-    pub use self::input_proc::*;
+    pub use self::inp_proc::*;
 }
 
 
@@ -49,30 +49,30 @@ pub mod krusty {
     pub mod mod_keys;
     pub mod mode_states;
     pub mod combo;
-    pub mod combos_map;
-    pub mod combo_gen;
-    pub mod action_gen;
-    pub mod krusty_mouse;
+    pub mod cmb_map;
+    pub mod cmb_gen;
+    pub mod actn_gen;
+    pub mod kr_mouse;
     pub mod win_snaps;
-    pub mod win_groups;
+    pub mod win_grps;
     pub mod win_hooks;
     pub mod sys_events;
-    pub mod system_tray;
+    pub mod sys_tray;
     pub mod quick_bar;
 
     // and our (selective or wholesale) sub-module re-exports
     pub use self::mod_keys::*;
     pub use self::mode_states::*;
     pub use self::combo::*;
-    pub use self::combos_map::*;
-    pub use self::combo_gen::*;
-    pub use self::action_gen::*;
-    pub use self::krusty_mouse::*;
+    pub use self::cmb_map::*;
+    pub use self::cmb_gen::*;
+    pub use self::actn_gen::*;
+    pub use self::kr_mouse::*;
     pub use self::win_snaps::*;
-    pub use self::win_groups::*;
+    pub use self::win_grps::*;
     pub use self::win_hooks::*;
     pub use self::sys_events::*;
-    pub use self::system_tray::*;
+    pub use self::sys_tray::*;
     pub use self::quick_bar::*;
 
 }
@@ -84,19 +84,19 @@ pub mod utils {
     pub mod brightness;
     pub mod dimming;
     pub mod cursors;
-    pub mod process_utils;
-    pub mod windows_utils;
+    pub mod proc_utils;
+    pub mod win_utils;
     pub mod hook_guard;
-    pub mod switche_pipe;
+    pub mod sw_pipe;
 
     // and our (selective or wholesale) sub-module re-exports
     pub use self::brightness::*;
     pub use self::dimming::*;
     pub use self::cursors::*;
-    pub use self::process_utils::*;
-    pub use self::windows_utils::*;
+    pub use self::proc_utils::*;
+    pub use self::win_utils::*;
     pub use self::hook_guard::*;
-    pub use self::switche_pipe::*;
+    pub use self::sw_pipe::*;
 }
 
 

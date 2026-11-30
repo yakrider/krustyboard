@@ -94,12 +94,12 @@ impl ComboHashAtomic {
 
 
 /// ComboCond is an arc wrapped fn that should return true if the combo's trigger pre-condition is satisfied
-pub type ComboCond = Arc < dyn Fn (&KrustyState, &Event, &FgndInfo) -> bool + Send + Sync + 'static >;
+pub type ComboCond = Arc < dyn Fn (&'static KrustyState, &Event, &FgndInfo) -> bool + Send + Sync + 'static >;
 
 
 /// helper fn to generate a ComboCond
 pub fn combo_cond <CCFN> (ccfn:CCFN) -> ComboCond
-    where CCFN : Fn (&KrustyState, &Event, &FgndInfo) -> bool + Send + Sync + 'static
+    where CCFN : Fn (&'static KrustyState, &Event, &FgndInfo) -> bool + Send + Sync + 'static
 {
     Arc::new ( move |ks, ev, fg| { ccfn (ks, ev, fg) } )
 }
@@ -113,7 +113,7 @@ pub fn fg_cond <FGFN> (fgfn:FGFN) -> ComboCond
 
 /// helper fn to generate a ComboCond for ks check condition
 pub fn ks_cond <KSFN> (ksfn:KSFN) -> ComboCond
-    where KSFN : Fn (&KrustyState) -> bool + Send + Sync + 'static
+    where KSFN : Fn (&'static KrustyState) -> bool + Send + Sync + 'static
 {
     Arc::new ( move |ks, _ev, _fg| { ksfn (ks) } )
 }
