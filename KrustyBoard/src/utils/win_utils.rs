@@ -2,7 +2,9 @@
 
 use std::ffi::{c_void, OsString};
 use std::mem::{size_of, zeroed};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::prelude::OsStringExt;
+use std::path::Path;
 use std::sync::{Mutex, RwLock, LazyLock};
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 
@@ -12,6 +14,7 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute
 use windows::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, GetAwarenessFromDpiAwarenessContext, GetDpiAwarenessContextForProcess, GetThreadDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::Win32::System::SystemServices::{APPCOMMAND_MICROPHONE_VOLUME_MUTE, MAX_CLASS_NAME};
@@ -536,6 +539,21 @@ pub fn check_proc_elevated (h_proc:HANDLE) -> Option<bool> { unsafe {
 pub fn write_win_dbg_string (msg:&str) { unsafe {
     let msg_wide : Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
     OutputDebugStringW (PCWSTR(msg_wide.as_ptr()));
+} }
+
+
+/// Opens a file, folder or url with its default (shell-associated) application
+/// .. on failure, returns the shell-execute error code (which is always <= 32)
+pub fn shell_open_path (path:&Path) -> Result <(), i32> { unsafe {
+    let path_wide : Vec <u16> = path.as_os_str() .encode_wide() .chain (std::iter::once(0)) .collect();
+    let h_inst = ShellExecuteW (
+        None, PCWSTR::null(), PCWSTR(path_wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL
+    );
+    // note: shell-execute returns a value > 32 on success .. (values <= 32 are error codes)
+    match h_inst.0 as usize {
+        v if v > 32 => Ok (()),
+        v           => Err (v as i32),
+    }
 } }
 
 

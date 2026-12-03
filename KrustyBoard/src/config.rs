@@ -75,6 +75,22 @@ fn is_writeable (path: &Path) -> bool {
     // note that ^^ this is similar to 'touch' and will create an empty file if it doesnt exist
 }
 
+/// Returns the newest dated log file in the given directory (ignoring the rolling appender's 'latest' symlink)
+fn get_newest_log_file (dir:&Path) -> Option <PathBuf> {
+    fs::read_dir (dir) .ok()?
+        .filter_map (|e| e.ok())
+        .filter (|e| {
+            let fname = e.file_name();
+            let fname = fname.to_string_lossy();
+            fname .starts_with ("KrustyBoard_log_")
+                && fname .ends_with (".log")
+                && fname .as_ref() != "KrustyBoard_log_latest_.log"
+        })
+        .filter_map (|e| e.metadata() .ok() .filter (|m| m.is_file()) .and_then (|m| m.modified() .ok()) .map (|t| (t, e.path())) )
+        .max_by_key (|(t, _)| *t)
+        .map (|(_, p)| p)
+}
+
 /// Converts an item into a regular (non-inline) toml table .. (or creates one if it wasnt table-like)
 fn into_regular_table (item:&mut toml_edit::Item, implicit:bool) -> &mut Table {
     if !item.is_table() {
@@ -152,12 +168,39 @@ impl Config {
 
     pub fn trigger_config_loc_open (&'static self) {
         if let Some(conf_loc) = self.get_config_loc() {
-            let _ = std::process::Command::new("cmd").arg("/c").arg("start").arg(conf_loc).spawn();
+            if let Err (code) = crate::utils::shell_open_path (&conf_loc) {
+                warn! ("[open-conf-loc] could not open {:?} (shell-execute code {})", conf_loc, code);
+            }
+        }
+    }
+    /// Opens the latest log file (the rolling appender's 'latest' symlink) in its default application
+    pub fn trigger_log_file_open (&'static self) {
+        let Some (log_loc) = self.get_config_loc() else {
+            warn! ("[open-log] no usable log location");
+            return
+        };
+        let latest_log = log_loc .join ("KrustyBoard_log_latest_.log");
+        // note: we open the symlink's target rather than the symlink itself .. shell-execute refuses
+        // .. symlink paths outright, and the appender rotates the link anyway, so the dated log is what we want to show
+        let latest_target = fs::read_link (&latest_log) .ok()
+            .map (|t| if t.is_absolute() { t } else { log_loc .join (t) });
+        let Some (log_file) = latest_target .filter (|t| t.is_file()) .or_else (|| get_newest_log_file (&log_loc)) else {
+            warn! ("[open-log] no log files found in {:?} .. opening the folder instead", log_loc);
+            if let Err (code) = crate::utils::shell_open_path (&log_loc) {
+                warn! ("[open-log] could not open the log folder either (shell-execute code {})", code);
+            }
+            return
+        };
+        info! ("[open-log] opening {:?}", log_file);
+        if let Err (code) = crate::utils::shell_open_path (&log_file) {
+            warn! ("[open-log] shell-open failed for {:?} (shell-execute code {})", log_file, code);
         }
     }
     pub fn trigger_config_file_edit (&'static self) {
         if let Some(conf_path) = self.get_config_file() {
-            let _ = std::process::Command::new("cmd").arg("/c").arg("start").arg(conf_path).spawn();
+            if let Err (code) = crate::utils::shell_open_path (&conf_path) {
+                warn! ("[edit-config] could not open {:?} (shell-execute code {})", conf_path, code);
+            }
         }
     }
     pub fn trigger_config_file_reset (&self) {

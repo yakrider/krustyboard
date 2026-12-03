@@ -1,16 +1,20 @@
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json;
 
 use windows::core::HSTRING;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{CreateFileW, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_WRITE, FILE_SHARE_WRITE, OPEN_EXISTING};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
 
 use crate::AF;
 
 
-const PIPE_NAME: &str = r"\\.\pipe\switche_krusty_cmd_pipe";
+const SWITCHE_CMD_PIPE : &str = r"\\.\pipe\switche_inbound_cmd_pipe";
+const SWITCHE_STARTUP_EVENT : &str = r"Local\switche_startup_notif_event";
 
 
 #[derive (Debug, Clone, Serialize)]
@@ -40,7 +44,7 @@ impl SwitchePipeCmd {
     pub fn send (&self) -> windows::core::Result<()> { unsafe {
         // lets get the pipe first (and bail if we cant)
         let h_pipe = CreateFileW (
-            &HSTRING::from(PIPE_NAME),
+            &HSTRING::from(SWITCHE_CMD_PIPE),
             FILE_GENERIC_WRITE.0,
             FILE_SHARE_WRITE,
             None,
@@ -80,4 +84,31 @@ impl SwitchePipeCmd {
         Self::SwitchApp { exes: vec!(exe.into()), title: Some(title.into()), partial } .send_af()
     }
 
+}
+
+
+
+/// Starts a listener for switche startup notifications ..
+/// switche signals a named auto-reset event (which we own) upon startup, upon which we can re-install hooks
+pub fn start_switche_startup_listener () {
+    thread::spawn ( move || unsafe {
+        let event = match CreateEventW (None, false, false, &HSTRING::from (SWITCHE_STARTUP_EVENT)) {
+            Ok (h) => h,
+            Err (e) => { tracing::error! ("could not create switche notif-event .. error : {:?}", e); return }
+        };
+        loop {
+            if WaitForSingleObject (event, INFINITE) != WAIT_OBJECT_0 {
+                // avoid a hot-spin if the event ever gets into a bad state
+                thread::sleep (Duration::from_millis (100));
+                continue;
+            }
+            // switche (re)installed its hooks .. rehook so ours are again more recent than its ..
+            // .. but if we're deliberately suspended (hooks unset), leave them be (an unstick will rehook us later)
+            let iproc = crate::inputs::InputProcessor::instance();
+            if iproc.are_hooks_set() {
+                tracing::warn! ("received switche startup notification .. re-installing krusty hooks to keep them ahead!");
+                iproc.re_set_hooks();
+            }
+        }
+    } );
 }

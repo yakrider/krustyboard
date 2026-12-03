@@ -9,7 +9,7 @@ use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 
 use tray_icon::{Icon, TrayIconBuilder};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -81,9 +81,11 @@ pub fn start_system_tray_monitor() {
      */
 
 
-    let reload  = MenuItem::new ("Reload",  true, None);
-    let restart = MenuItem::new ("Restart", true, None);
-    let quit    = MenuItem::new ("Quit",    true, None);
+    let view_logs = MenuItem::new ("View Logs",   true, None);
+    let edit_conf = MenuItem::new ("Edit Config", true, None);
+    let reload    = MenuItem::new ("Reload",      true, None);
+    let restart   = MenuItem::new ("Restart",     true, None);
+    let quit      = MenuItem::new ("Quit",        true, None);
 
     let is_elev = utils::check_cur_proc_elevated().unwrap_or_default();
     let elev_str = if is_elev {"Elevated"} else {"Not Elevated"};
@@ -91,8 +93,10 @@ pub fn start_system_tray_monitor() {
 
     let suspend = CheckMenuItem::new ("Suspend", true, false, None);
 
+    let sep = PredefinedMenuItem::separator();
+
     let tray_menu = Menu::new();
-    let _ = tray_menu .append_items ( &[ &elevated, &suspend, &reload, &restart, &quit ] );
+    let _ = tray_menu .append_items ( &[ &elevated, &suspend, &sep, &view_logs, &edit_conf, &reload, &restart, &quit ] );
 
     // note that the _tray_icon below might be usused locally, but needs to be remain in scope to avoid dropping the tray-icon!
     let _tray_icon = TrayIconBuilder::new()
@@ -161,14 +165,20 @@ pub fn start_system_tray_monitor() {
             KrustyTauriEvent::MenuEvent(event) => {
                 // note below that suspend/un-suspend calls will circle back to us via krusty injected SuspendEvent
                 // .. which will then update the tray-menu checkboxes etc .. (same as when suspended by some krusty combo)
-                if event.id == quit.id() {
-                    std::process::exit(0);
+                if event.id == view_logs.id() {
+                    crate::config::Config::instance() .trigger_log_file_open();
+                }
+                else if event.id == edit_conf.id() {
+                    crate::config::Config::instance() .trigger_config_file_edit();
+                }
+                else if event.id == reload.id() {
+                    ks.un_suspend_krusty();
                 }
                 else if event.id == restart.id() {
                     handle_restart_request();
                 }
-                else if event.id == reload.id() {
-                    ks.un_suspend_krusty();
+                else if event.id == quit.id() {
+                    std::process::exit(0);
                 }
                 else if event.id == suspend.id() {
                     if ks.check_krusty_suspended() {

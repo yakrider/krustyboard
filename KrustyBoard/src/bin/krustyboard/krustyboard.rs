@@ -1612,6 +1612,11 @@ fn setup_switche_alt_tab (k:KR) {
     k.cm .add_combo ( cg() .k(O) .m(caps) .c(switche_fgnd()),   ag().k(Escape) );     // caps-o -> Escape
     k.cm .add_combo ( cg() .k(Q) .m(caps) .c(switche_fgnd()),   ag().k(Escape) );     // caps-q -> Escape
 
+    // we'll setup both alt-1 and alt-R to send Alt-R which is the disarm hotkey for switche when armed (e.g during alt-tab)
+    k.cm .add_combo ( cg().k(Numrow_1).m(lalt) .c(switche_fgnd()),   ag().k(R).m(alt) );
+    k.cm .add_combo ( cg().k(R       ).m(lalt) .c(switche_fgnd()),   ag().k(R).m(alt) );
+
+
 
     // we'll separately setup wheel behavior when switche is in fgnd (other conditionals for rbtn-wheel, caps-rbtn-wheel etc are elsewhere)
     let cc : ComboCond = Arc::new ( |ks, _ev, fg| check_switche_fgnd(fg) && !ks.mouse.rbtn.down.is_set() );
@@ -2138,13 +2143,14 @@ fn setup_window_action_sfsc (k:KR) {
 
     // - j/k/i/comma .. caps-only -> move .. w/ F -> snap .. w/ R -> resize ..
     let setup_win_move_key = |key:Key, dx:i32, dy:i32, side_t:RectEdgeSide| {
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msF),   ag().af (action_p2 (snap_closest_edge_side, k.ks, side_t) ) );
         k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc),          ag().af (action_p2 (win_fgnd_move_rel, dx * 40, dy * 40) ) );
         k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msR),   ag().af (action_p2 (win_fgnd_stretch,  dx * 20, dy * 20) ) );
         // and fine steps
-        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1).s(msF),   ag().af (action_p2 (snap_closest_edge_side, k.ks, side_t) ) );
         k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1),          ag().af (action_p2 (win_fgnd_move_rel, dx * 4, dy * 4) ) );
         k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(ms1).s(msR),   ag().af (action_p2 (win_fgnd_stretch, dx * 2, dy * 2) ) );
+        // and faster snap and resize
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msF),       ag().af (action_p2 (snap_closest_edge_side, k.ks, side_t) ) );
+        k.cm .add_combo ( cg().k(key).m(caps).fsc(fsc).s(msR_dbl),   ag().af (action_p2 (snap_resize_closest_edge_side, k.ks, side_t) ) );
     };
     setup_win_move_key ( J,     -1,  0,  Left  );
     setup_win_move_key ( K,      1,  0,  Right );
@@ -2177,11 +2183,17 @@ fn setup_window_action_sfsc (k:KR) {
     k.cm .add_combo ( cg().k(U).m(caps).m(lwin),  ag().af (action (win_fgnd_toggle_vertmax)) );
     k.cm .add_combo ( cg().k(M).m(caps).m(lwin),  ag().af (action (win_fgnd_toggle_max)) );
 
-    // we'll also add some for l/r edge snaps
-    k.cm .add_combo ( cg().k(J).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Left ) ) );
-    k.cm .add_combo ( cg().k(K).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Right) ) );
+    // we'll also add some for edge snaps
+    k.cm .add_combo ( cg().k(J    ).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Left ) ) );
+    k.cm .add_combo ( cg().k(K    ).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Right) ) );
+    k.cm .add_combo ( cg().k(I    ).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Top   ) ) );
+    k.cm .add_combo ( cg().k(Comma).m(caps).m(lwin),  ag().af (action_p2 (snap_closest_edge_side, k.ks, Bottom) ) );
 
-
+    // and for resize
+    k.cm .add_combo ( cg().k(J    ).m(caps).m(lwin).s(msR),  ag().af (action_p2 (snap_resize_closest_edge_side, k.ks, Left  ) ) );
+    k.cm .add_combo ( cg().k(K    ).m(caps).m(lwin).s(msR),  ag().af (action_p2 (snap_resize_closest_edge_side, k.ks, Right ) ) );
+    k.cm .add_combo ( cg().k(I    ).m(caps).m(lwin).s(msR),  ag().af (action_p2 (snap_resize_closest_edge_side, k.ks, Top   ) ) );
+    k.cm .add_combo ( cg().k(Comma).m(caps).m(lwin).s(msR),  ag().af (action_p2 (snap_resize_closest_edge_side, k.ks, Bottom) ) );
 
     // also note that there are additional non-fsc win-combos like win-esc or win-win-esc defined along with window-grps setups
 
@@ -3170,6 +3182,9 @@ pub fn main () {
 
     // start the system-events listener
     k.sel.setup_system_events_listener();
+
+    // start listening for switche startup notifications .. (so we can rehook to stay ahead of its hooks)
+    start_switche_startup_listener();
 
     // then start handling inputs
     k.iproc.begin_input_processing();

@@ -8,7 +8,7 @@ use rand::RngExt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SW_SHOWMAXIMIZED, WINDOWPLACEMENT};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXMINTRACK, SM_CYMINTRACK, SW_RESTORE, SW_SHOWMAXIMIZED, WINDOWPLACEMENT};
 
 use crate::{ *, utils::*};
 
@@ -216,17 +216,49 @@ pub fn handle_pointer_action_cancel (ks:KSR) {
 
 
 
+
+/// Find the nearest overlapping edge strictly within `(min_xy, max_xy)` or at `bound`,
+/// returning the signed delta to align `win_edge` (adjusted by `pad_v`) with that edge.
+fn snap_edge (win_edge:&Edge, pad_v:i32, edges:&[Edge], min_xy:i32, max_xy:i32, bound:Option<i32>) -> Option<i32> {
+    edges.iter().fold (None, |best:Option<i32>, edge| {
+        let in_range = (edge.xy > min_xy && edge.xy < max_xy) || bound == Some(edge.xy);
+        if in_range && edge.br >= win_edge.tl && edge.tl <= win_edge.br {
+            let delta = edge.xy - win_edge.xy - pad_v;
+            if best.is_none_or (|b| delta.abs() < b.abs()) {
+                return Some(delta);
+            }
+        }
+        best
+    } )
+}
+
+
 pub fn snap_closest_edge_side (ks:KSR, side_t:RectEdgeSide) {
-    // first we'll have a helper fn to correctly snap to the nearest edge in the desired direction within workarea-bounds
-    fn snap (win_edge:&Edge, pad_v:i32, edges:&[Edge], bound:i32, snap_fwd:bool) -> i32 {
-        let edges = edges .iter() .filter ( |e| {
-            e.xy == bound
-            || (snap_fwd && e.xy > win_edge.xy && e.xy < bound)
-            || (!snap_fwd && e.xy < win_edge.xy && e.xy > bound)
-        } ) .copied() .collect::<Vec<Edge>>();
-        snap_to_edgelist_nearest__delta (win_edge, pad_v, &edges, i32::MAX as u32)
+
+    // helper to snap both leading and trailing edge in the desired direction within workarea-bounds, picking the smaller move
+    fn snap_dir (lead:&Edge, pad_ld:i32, trail:&Edge, pad_trl:i32, edges:&[Edge], bound:i32, snap_fwd:bool) -> i32 {
+        let frame_ld  = lead.xy  + pad_ld;
+        let frame_trl = trail.xy + pad_trl;
+        let (d_ld, d_trl) = if snap_fwd {
+            let span = frame_ld - frame_trl;
+            let d_ld  = snap_edge (lead,  pad_ld,  edges, frame_ld,  bound,        Some(bound));
+            let d_trl = snap_edge (trail, pad_trl, edges, frame_trl, bound - span, None);
+            (d_ld, d_trl)
+        } else {
+            let span = frame_trl - frame_ld;
+            let d_ld  = snap_edge (lead,  pad_ld,  edges, bound,        frame_ld,  Some(bound));
+            let d_trl = snap_edge (trail, pad_trl, edges, bound + span, frame_trl, None);
+            (d_ld, d_trl)
+        };
+        match (d_ld, d_trl) {
+            (Some(a), Some(b)) => if a.abs() <= b.abs() { a } else { b },
+            (Some(a), None)    => a,
+            (None,    Some(b)) => b,
+            (None,    None)    => 0,
+        }
     }
-    // now we'll recapture the updated win-snap-dat
+
+    // we'll need to capture the latest win-snap-dat
     let (xy, hwnd) = (MousePointer::pos(), win_get_fgnd());
     ks.capture_win_snap_dat (xy, hwnd, None);
 
@@ -234,10 +266,10 @@ pub fn snap_closest_edge_side (ks:KSR, side_t:RectEdgeSide) {
     let wres = rect_to_edges(&wsd.rect);
     use RectEdgeSide::*;
     let (dx,dy) = match side_t {
-        Top    => (0, snap (&wres.top,     wsd.padding.top,    &wsd.edge_lists.horiz, wsd.workarea.top,    false)   ),
-        Bottom => (0, snap (&wres.bottom, -wsd.padding.bottom, &wsd.edge_lists.horiz, wsd.workarea.bottom, true )   ),
-        Left   => (   snap (&wres.left,    wsd.padding.left,   &wsd.edge_lists.vert,  wsd.workarea.left,   false), 0),
-        Right  => (   snap (&wres.right,  -wsd.padding.right,  &wsd.edge_lists.vert,  wsd.workarea.right,  true ), 0),
+        Top    => (0, snap_dir (&wres.top,     wsd.padding.top,    &wres.bottom, -wsd.padding.bottom, &wsd.edge_lists.horiz, wsd.workarea.top,    false)),
+        Bottom => (0, snap_dir (&wres.bottom, -wsd.padding.bottom, &wres.top,     wsd.padding.top,    &wsd.edge_lists.horiz, wsd.workarea.bottom, true )),
+        Left   => (   snap_dir (&wres.left,    wsd.padding.left,   &wres.right,  -wsd.padding.right,  &wsd.edge_lists.vert,  wsd.workarea.left,   false), 0),
+        Right  => (   snap_dir (&wres.right,  -wsd.padding.right,  &wres.left,    wsd.padding.left,   &wsd.edge_lists.vert,  wsd.workarea.right,  true ), 0),
     };
     win_move_to ( wsd.hwnd,
         wsd.rect.left + dx,
@@ -246,6 +278,94 @@ pub fn snap_closest_edge_side (ks:KSR, side_t:RectEdgeSide) {
         wsd.rect.bottom - wsd.rect.top
     );
 }
+
+
+/// Since we want to be able to 'snap' back to sizes just before attempting a resize-snap, we'll cache the pre-snap frame and
+/// inject its edges for the resize-snap operation .. ofc only applies for the last hwnd/snap, but improves usability noticeably
+#[derive (Debug, Copy, Clone)]
+struct ResizeSnapAnchor {
+    hwnd     : Hwnd,
+    pre_snap : RECT,
+    snapped  : RECT,
+}
+impl ResizeSnapAnchor {
+    // the anchor is usable only for the same hwnd, and if the last recorded snapped frame matches cur frame
+    // (Note: since win-move is async, if see issues w lag and lost/moved anchors, can revisit here to add more protections)
+    fn valid (&self, hwnd:Hwnd, frame:&RECT) -> bool {
+        self.hwnd == hwnd && self.snapped == *frame
+    }
+}
+static resize_snap_anchor : LazyLock <Mutex <Option <ResizeSnapAnchor>>> = LazyLock::new (|| Mutex::new(None));
+
+
+/// Resize the foreground window by snapping its right edge (Left/Right) or bottom edge (Top/Bottom)
+/// to the nearest edge within workarea and OS minimum constraints.
+pub fn snap_resize_closest_edge_side (ks:KSR, side_t:RectEdgeSide) {
+
+    fn snap_resize (edge:&Edge, pad_v:i32, anchor:&Edge, anchor_pad:i32, edges:&[Edge], bound:i32, min_span:i32, extend:bool) -> i32 {
+        let edge_frame = edge.xy + pad_v;
+        if extend {
+            if edge_frame >= bound { return 0 }
+            snap_edge (edge, pad_v, edges, edge_frame, bound, Some(bound)).unwrap_or(0)
+        } else {
+            let min_xy = (anchor.xy + anchor_pad) + min_span;
+            snap_edge (edge, pad_v, edges, min_xy, edge_frame, None).unwrap_or(0)
+        }
+    }
+
+    let (xy, hwnd) = (MousePointer::pos(), win_get_fgnd());
+    ks.capture_win_snap_dat (xy, hwnd, None);
+
+    let wsd = ks.win_snap_dat.read().unwrap();
+    let wres = rect_to_edges(&wsd.rect);
+    let cur_frame = RECT {
+        left   : wsd.rect.left   + wsd.padding.left,
+        top    : wsd.rect.top    + wsd.padding.top,
+        right  : wsd.rect.right  - wsd.padding.right,
+        bottom : wsd.rect.bottom - wsd.padding.bottom,
+    };
+
+    let mut anchor_guard = resize_snap_anchor.lock().unwrap();
+    let pre_snap = match anchor_guard.as_ref() {
+        Some (a) if a.valid (wsd.hwnd, &cur_frame) => a.pre_snap,
+        _ => cur_frame,     // a fresh sequence starts from wherever the window is right now
+    };
+
+    // the sequence's start frame contributes just one more candidate edge alongside the real ones
+    // (and we skip it when it's already the edge we're resizing from, as that can never be a snap)
+    let mut vert  = wsd.edge_lists.vert.clone();
+    let mut horiz = wsd.edge_lists.horiz.clone();
+    use RectEdgeSide::*;
+    match side_t {
+        Left | Right => if pre_snap.right != cur_frame.right {
+            vert  .push ( Edge { xy: pre_snap.right,  tl: pre_snap.top,  br: pre_snap.bottom } )
+        },
+        Top  | Bottom => if pre_snap.bottom != cur_frame.bottom {
+            horiz .push ( Edge { xy: pre_snap.bottom, tl: pre_snap.left, br: pre_snap.right  } )
+        },
+    }
+
+    let (min_w, min_h) = unsafe { (GetSystemMetrics(SM_CXMINTRACK), GetSystemMetrics(SM_CYMINTRACK)) };
+    let (dx, dy) = match side_t {
+        Left   => (   snap_resize (&wres.right,  -wsd.padding.right,  &wres.left, wsd.padding.left, &vert,  wsd.workarea.right,  min_w, false), 0),
+        Right  => (   snap_resize (&wres.right,  -wsd.padding.right,  &wres.left, wsd.padding.left, &vert,  wsd.workarea.right,  min_w, true ), 0),
+        Top    => (0, snap_resize (&wres.bottom, -wsd.padding.bottom, &wres.top,  wsd.padding.top,  &horiz, wsd.workarea.bottom, min_h, false)),
+        Bottom => (0, snap_resize (&wres.bottom, -wsd.padding.bottom, &wres.top,  wsd.padding.top,  &horiz, wsd.workarea.bottom, min_h, true )),
+    };
+    if dx == 0 && dy == 0 { return }
+
+    let snapped = RECT { right: cur_frame.right + dx, bottom: cur_frame.bottom + dy, ..cur_frame };
+    *anchor_guard = Some (ResizeSnapAnchor { hwnd: wsd.hwnd, pre_snap: pre_snap, snapped });
+    drop (anchor_guard);
+
+    win_move_to ( wsd.hwnd,
+        wsd.rect.left,
+        wsd.rect.top,
+        wsd.rect.right  - wsd.rect.left + dx,
+        wsd.rect.bottom - wsd.rect.top  + dy
+    );
+}
+
 
 pub fn jiggle_window (hwnd:Hwnd) {
     thread::spawn ( move || {
