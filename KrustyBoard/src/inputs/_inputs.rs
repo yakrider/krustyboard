@@ -153,6 +153,7 @@ pub enum SysEvent_T {
     SysEv_DisplayOff,
     SysEv_Suspend,
     SysEv_Resume,
+    SysEv_DeviceChange,
 }
 
 

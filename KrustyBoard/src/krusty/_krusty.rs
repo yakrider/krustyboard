@@ -395,6 +395,10 @@ impl KrustyState {
 
         update_tray__krusty_suspend_state (false);    // is_suspended = false
 
+        // the unstick path can be used to recover from odd states .. re-send our status-bar values
+        // .. too, since switche may have restarted (and lost them) in the meantime
+        crate::utils::sw_status::force_resend();
+
         let mouse_masked_af = Arc::new ( || {
             use MouseButton::*;
 

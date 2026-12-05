@@ -64,6 +64,8 @@ toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["local-time"] }
 tracing-appender = "0.2"
+nepdate = "=1.0.0-rc.1"
+nepdate-patro = "=1.0.0-rc.1"
 
 
 [target.'cfg(windows)'.dependencies.windows]
@@ -89,6 +91,15 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_WinRT",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Devices_Enumeration",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
 ]
 
 

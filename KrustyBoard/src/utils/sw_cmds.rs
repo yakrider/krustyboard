@@ -109,6 +109,8 @@ pub fn start_switche_startup_listener () {
                 tracing::warn! ("received switche startup notification .. re-installing krusty hooks to keep them ahead!");
                 iproc.re_set_hooks();
             }
+            // switche lost any status values it had (they live in its memory), so re-send ours
+            crate::utils::sw_status::force_resend();
         }
     } );
 }

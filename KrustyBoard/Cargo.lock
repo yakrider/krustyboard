@@ -2815,6 +2815,8 @@ dependencies = [
  "image",
  "include_dir",
  "itertools 0.12.1",
+ "nepdate",
+ "nepdate-patro",
  "rand 0.10.3",
  "rustc-hash 2.1.2",
  "serde",
@@ -3197,6 +3199,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "nepdate"
+version = "1.0.0-rc.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa490330b7f250a9c58ffbd5bee28e8eabe3565225e192f5dc568dc623eb59bd"
+
+[[package]]
+name = "nepdate-patro"
+version = "1.0.0-rc.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366b0354a81680bae4931d5980b8e082962a28ae05b73653b5f30b99f229b7b2"
+dependencies = [
+ "nepdate",
 ]
 
 [[package]]

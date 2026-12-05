@@ -87,7 +87,8 @@ pub mod utils {
     pub mod proc_utils;
     pub mod win_utils;
     pub mod hook_guard;
-    pub mod sw_pipe;
+    pub mod sw_cmds;
+    pub mod sw_status;
 
     // and our (selective or wholesale) sub-module re-exports
     pub use self::brightness::*;
@@ -96,7 +97,7 @@ pub mod utils {
     pub use self::proc_utils::*;
     pub use self::win_utils::*;
     pub use self::hook_guard::*;
-    pub use self::sw_pipe::*;
+    pub use self::sw_cmds::*;
 }
 
 

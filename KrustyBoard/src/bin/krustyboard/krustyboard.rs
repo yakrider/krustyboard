@@ -12,6 +12,8 @@ mod qbar_grid;
 // ^^ The actual set-up of the action-grid for the quick-bar is separated into its own file
 mod mem_guard;
 // ^^ we also added a user-level add-on guard for our xps non-paged pool memory leak on xps via dell/realtek audio driver
+mod sw_cells;
+// ^^ user-level status-bar cells (nepali date today, connected-device battery etc later)
 
 use std::{time::Duration, thread, sync::{Arc}, sync::atomic::Ordering};
 
@@ -1210,7 +1212,8 @@ fn setup_win_key_combos (k:KR) {
     //k.cm .add_combo ( cg().k(C).no_rpt().m(lwin).m(caps),  ag().af (action_p1 (start_chrome_app, "fmpnliohjhemenmnlpbfagaolkdacoja")) );
 
     // we'll set win-caps-i to have windows invert screen colors (via OS hardcoded win-ctrl-c)
-    k.cm .add_combo ( cg().k(I).no_rpt().m(lwin).m(caps),  ag().k(C).m(ctrl).m(lwin) );
+    //k.cm .add_combo ( cg().k(I).no_rpt().m(lwin).m(caps),  ag().k(C).m(ctrl).m(lwin) );
+    // ^^ used for win-snap etc .. either way we dont seem to be using it so far
 
     // win-v can bring up vlc .. note that this will override native win-c for win clipboard (can get that win dbl-win-v)
     k.cm .add_combo ( cg().k(V).no_rpt().m(lwin),  ag().af (action (start_vlc)) );
@@ -1556,8 +1559,8 @@ fn setup_misc_standalone_combos (k:KR) {
 
 
     // we'll set caps-alt-p to bring up process explorer (via ctrl-shift-esc)
-    k.cm .add_combo ( cg().k(P).m(caps).m(lalt),        ag().k(Escape).m(lctrl).m(lshift) );   // caps-alt-p
-    k.cm .add_combo ( cg().k(P).m(caps).s(msF).s(msE),  ag().k(Escape).m(lctrl).m(lshift) );   // caps-f-e-p
+    k.cm .add_combo ( cg().k(P).m(caps).m(lalt),   ag().k(Escape).m(lctrl).m(lshift) );   // caps-alt-p
+    k.cm .add_combo ( cg().k(P).m(caps).s(msF),    ag().k(Escape).m(lctrl).m(lshift) );   // caps-f-p
 
     // chrome/browser specific combos
     // caps-alt-t --> ctrl-shift-a (tabs search popup)
@@ -2919,7 +2922,7 @@ fn setup_quick_bar (k:KR) {
 
 
 
-fn setup_sst_silence_stream (_k:KR) {
+fn setup_sys_events_handler (_k:KR) {
 
     // the goal here is to be constantly streaming silence to speakers to fend off Realtek SST non-paged RAM leak!
     // first off, we'll directly set up the audio stream right away on startup (when this is called)
@@ -2930,11 +2933,16 @@ fn setup_sst_silence_stream (_k:KR) {
         ev_proc_ds: EvProc_Ds::new (EvProp_D::EvProp_Stop, ComboProc_D::ComboProc_Disable),
         cb : EvCbFn_T::EvCbFn_Queued ( Arc::new ( move |ev| {
             if let EventDat::sys_event { sys_ev_t } = ev.dat {
-                //tracing::info! ("sys-event : {}", sys_ev_t);
+                tracing::info! ("sys-event : {}", sys_ev_t);
+
                 //if sys_ev_t == SysEvent_T::SysEv_Resume || sys_ev_t == SysEvent_T::SysEv_Unlock {
                 if sys_ev_t == SysEvent_T::SysEv_Resume {
                     tracing::warn! ("got sys-event [RESUME] .. refreshing speaker stream for mem leakage control!");
                     mem_guard::AudioMemGuard::instance().refresh();
+                }
+                else if sys_ev_t == SysEvent_T::SysEv_DeviceChange {
+                    // bluetooth devices connect/disconnect .. nudge the status battery values
+                    sw_cells::request_bt_rescan();
                 }
             }
         } ) ),
@@ -3082,8 +3090,11 @@ pub fn setup_krusty_board (k:KR) {
     // and finally we have the quick-bar with its ui
     setup_quick_bar (k);
 
-    // we've also added setup to stream silence to speakers to stop driver non-paged-memory leak, and refresh upon suspend resume
-    setup_sst_silence_stream (k);
+
+    // we'll also set up the listeners for the few system/device events that we care about
+    // .. we've setup to stream silence to speakers to stop driver non-paged-memory leak, and refresh upon suspend/resume
+    // .. we also have a scanner for bluetooth devices to monitor battery levels, and want it to rescan on device conn/disconn
+    setup_sys_events_handler (k);
 
 
 
@@ -3185,6 +3196,10 @@ pub fn main () {
 
     // start listening for switche startup notifications .. (so we can rehook to stay ahead of its hooks)
     start_switche_startup_listener();
+
+    // start the batched status-bar ticker .. (values for switche's status bar)
+    sw_cells::start_batt_worker();
+    sw_status::start_status_pusher (sw_cells::pump);
 
     // then start handling inputs
     k.iproc.begin_input_processing();

@@ -3,13 +3,19 @@ use std::sync::OnceLock;
 use std::thread::spawn;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage, DEVICE_NOTIFY_WINDOW_HANDLE, HWND_MESSAGE, MSG, WNDCLASSW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage,
+    DEVICE_NOTIFY_WINDOW_HANDLE, MSG, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, RegisterSuspendResumeNotification, POWERBROADCAST_SETTING};
 use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
 
 use crate::{Flag, InputProcessor};
+
+
+
 
 
 pub struct SysEventsListener {
@@ -38,7 +44,6 @@ impl SysEventsListener {
 
 
     pub fn setup_system_events_listener (&'static self) {
-
         // if we already tried to start once, we dont try to do so again
         if self.is_hooked.is_clear() { self.is_hooked.set(); } else { return }
 
@@ -60,8 +65,10 @@ impl SysEventsListener {
             ..Default::default()
         });
         let hwnd = CreateWindowExW (
-            Default::default(), class, w!(""), Default::default(),
-            0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst.into()), None,
+            // note: a *hidden top-level* window, rather than a message-only one .. message-only
+            // .. windows are excluded from broadcasts, and WM_DEVICECHANGE is a broadcast
+            WS_EX_TOOLWINDOW, class, w!(""), WS_POPUP,
+            0, 0, 0, 0, None, None, Some(hinst.into()), None,
         )?;
 
         WTSRegisterSessionNotification (hwnd, NOTIFY_FOR_THIS_SESSION)?;
@@ -115,6 +122,14 @@ impl SysEventsListener {
                     WTS_SESSION_LOGON   => inject (SysEv_Logon),
                     WTS_SESSION_LOGOFF  => inject (SysEv_Logoff),
                     _ => {}
+                }
+                LRESULT (0)
+            }
+
+            WM_DEVICECHANGE => {
+                if wp.0 as u32 == DBT_DEVNODES_CHANGED {
+                    // anything that cares can react .. (bluetooth battery rescans etc)
+                    inject (SysEv_DeviceChange);
                 }
                 LRESULT (0)
             }
