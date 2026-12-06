@@ -157,6 +157,7 @@ impl InputProcessor {
                 };
                 if panic::catch_unwind ( || exec() ) .is_err() {
                     error! ("PANIC in Input Processor AF Queue thread .. we gonna quit!");
+                    utils::Cursors::reset_system_cursors();
                     std::process::exit(1);
                 }
             });
@@ -288,36 +289,28 @@ impl InputProcessor {
     /// which will lookup bindings for the event, and if has queued cb-types, those will get sent to af-queue for in-order processing
     pub fn inject_fsc_event (&self, fsc:ComboHash, fsc_ev_t: FscEvent_T) {
         let event = Event {
-            stamp: 0,
-            injected: true,
-            extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
+            stamp: 0, injected: true, extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
             dat: ( EventDat::fsc_event { fsc, fsc_ev_t } ),
         };
         let _ = self.proc_input_event (event);
     }
     pub fn inject_fgnd_event (&self, fgnd_hwnd: Hwnd) {
         let event = Event {
-            stamp: 0,
-            injected: true,
-            extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
+            stamp: 0, injected: true, extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
             dat: ( EventDat::fgnd_event { fgnd_hwnd } ),
         };
         let _ = self.proc_input_event (event);
     }
     pub fn inject_sys_event (&self, sys_ev_t: SysEvent_T) {
         let event = Event {
-            stamp: 0,
-            injected: true,
-            extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
+            stamp: 0, injected: true, extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
             dat: ( EventDat::sys_event { sys_ev_t } ),
         };
         let _ = self.proc_input_event (event);
     }
     pub fn inject_qbar_event (&self, cell: QbarCellId, qbar_ev_t: QbarCellEv_T) {
         let event = Event {
-            stamp: 0,
-            injected: true,
-            extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
+            stamp: 0, injected: true, extra_info: KRUSTY_INJECTED_IDENTIFIER_EXTRA_INFO,
             dat: ( EventDat::qbar_event { cell, qbar_ev_t } ),
         };
         let _ = self.proc_input_event (event);

@@ -83,6 +83,7 @@ pub fn start_system_tray_monitor() {
 
     let view_logs = MenuItem::new ("View Logs",   true, None);
     let edit_conf = MenuItem::new ("Edit Config", true, None);
+    let reset     = MenuItem::new ("Reset Config", true, None);
     let reload    = MenuItem::new ("Reload",      true, None);
     let restart   = MenuItem::new ("Restart",     true, None);
     let quit      = MenuItem::new ("Quit",        true, None);
@@ -94,9 +95,10 @@ pub fn start_system_tray_monitor() {
     let suspend = CheckMenuItem::new ("Suspend", true, false, None);
 
     let sep = PredefinedMenuItem::separator();
+    let sep_cfg = PredefinedMenuItem::separator();
 
     let tray_menu = Menu::new();
-    let _ = tray_menu .append_items ( &[ &elevated, &suspend, &sep, &view_logs, &edit_conf, &reload, &restart, &quit ] );
+    let _ = tray_menu .append_items ( &[ &elevated, &suspend, &sep, &view_logs, &edit_conf, &reset, &sep_cfg, &reload, &restart, &quit ] );
 
     // note that the _tray_icon below might be usused locally, but needs to be remain in scope to avoid dropping the tray-icon!
     let _tray_icon = TrayIconBuilder::new()
@@ -171,6 +173,14 @@ pub fn start_system_tray_monitor() {
                 else if event.id == edit_conf.id() {
                     crate::config::Config::instance() .trigger_config_file_edit();
                 }
+                else if event.id == reset.id() {
+                    // note that the reset itself writes the user's existing config out to its .bkp backup
+                    // .. first, and it also refuses to overwrite the config if that backup cant be made
+                    let conf = crate::config::Config::instance();
+                    if conf.trigger_config_file_reset() {
+                        tracing::info! ("[tray] config reset .. restart the app for the new configs to take effect");
+                    }
+                }
                 else if event.id == reload.id() {
                     ks.un_suspend_krusty();
                 }
@@ -178,6 +188,7 @@ pub fn start_system_tray_monitor() {
                     handle_restart_request();
                 }
                 else if event.id == quit.id() {
+                    utils::Cursors::reset_system_cursors();
                     std::process::exit(0);
                 }
                 else if event.id == suspend.id() {
@@ -210,6 +221,8 @@ pub fn start_system_tray_monitor() {
 
 fn handle_restart_request () {
     tracing::warn! ("Attempting to Restart KrustyBoard !!");
+
+    utils::Cursors::reset_system_cursors();
 
     let mut cmd = Command::new (std::env::current_exe().unwrap());
     cmd .creation_flags ((DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW).0);

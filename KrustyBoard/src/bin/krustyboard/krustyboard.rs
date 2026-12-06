@@ -1521,6 +1521,10 @@ fn setup_misc_standalone_combos (k:KR) {
     k.cm .add_combo ( cg().k(S).m(caps).s(msF),  ag().k(S).m(ctrl) );   // (must be rolling due to 2wsx)
 
 
+    // for W, regular pass through works, but we want to disable sending ctrl-w on repeats to minimize damage surface
+    k.cm .add_combo ( cg().k(W).m(caps).no_rpt(),  ag().k(W).m(ctrl) );
+
+
     /// Escape setups .. (there are also more Esc configs in switche-specific and win-grps sections)
     // .. Escape is just escape, but we want it to do press-release immediately (so switche is faster)
     k.cm .add_combo ( cg().k(Escape),          ag().k(Escape) );
@@ -1561,6 +1565,7 @@ fn setup_misc_standalone_combos (k:KR) {
     // we'll set caps-alt-p to bring up process explorer (via ctrl-shift-esc)
     k.cm .add_combo ( cg().k(P).m(caps).m(lalt),   ag().k(Escape).m(lctrl).m(lshift) );   // caps-alt-p
     k.cm .add_combo ( cg().k(P).m(caps).s(msF),    ag().k(Escape).m(lctrl).m(lshift) );   // caps-f-p
+    k.cm .add_combo ( cg().k(Escape).m(caps_dbl),  ag().k(Escape).m(lctrl).m(lshift) );   // caps-caps-Esc
 
     // chrome/browser specific combos
     // caps-alt-t --> ctrl-shift-a (tabs search popup)

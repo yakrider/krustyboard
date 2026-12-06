@@ -11,6 +11,9 @@
 # Upon startup, if the conf file is not present in the location selected as above, a default conf file will be created in that location
 # Configurations modified at run time will be written back to this file
 # Most changes to this file (unless specified in the config) will be picked up by the application upon restart
+#
+# Note that if this config is ever reset (from the tray menu, or because it could not be parsed upon startup), the existing
+# file is first copied to "KrustyBoard.conf.toml.bkp" in the same location, so any user customizations are not lost
 
 
 
